@@ -29,7 +29,8 @@ const LABEL = { blocker: 'Blocker', major: 'Major', minor: 'Minor' };
 // Files no agent's fix may change: the next Claude session loads them, or they run on your machine.
 // The build wrappers are here too: the checks run them, so a fixer that rewrote one would run its own code.
 const PROTECTED = ['.claude/', '.mcp.json', '.husky/', '.githooks/', '.github/workflows/', '.vscode/', 'gradlew', 'gradlew.bat', 'gradle/wrapper/', 'mvnw', 'mvnw.cmd', '.mvn/'];
-const isProtected = (p) => PROTECTED.some((x) => p === x.replace(/\/$/, '') || p.startsWith(x)) || path.basename(p) === 'CLAUDE.md';
+// A directory entry covers what is under it; a file entry is that file only (gradlewrapper is not gradlew).
+const isProtected = (p) => PROTECTED.some((x) => (x.endsWith('/') ? p === x.slice(0, -1) || p.startsWith(x) : p === x)) || path.basename(p) === 'CLAUDE.md';
 
 const SCENARIO_DEFAULTS = {
   description: '',
