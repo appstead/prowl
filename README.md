@@ -304,10 +304,15 @@ node .claude/prowl/prowl.mjs 42 --fg               # the same without the alias
     prowl-reviewer ⏺ Read(src/orders/order.service.ts)
     prowl-reviewer ⏺ Grep("cancelled", src)
     prowl-reviewer ⏺ answers
-  [prowl 14:09:40] prowl-reviewer: done in 449s, $0.82
+    ⎿ prowl-reviewer · opus-5-5 xhigh · 6m12s · 14 tools · ctx 48.2k  │  5h 37% · 7d 56%
+  [prowl 14:09:40] prowl-reviewer: done in 7m29s, $0.82, limits 5h 39% · 7d 56%
   ```
   `✻` is a thought, `⏺` a tool call or a reply, `answers` the verdict. Only a tool's target is shown, never what
   it writes; lines go through the same redaction as the PR comment.
+- In a terminal the output is in colour, and the last line is a status line like Claude Code's: per running
+  agent its model and effort, time, tool calls and context size, then your subscription's 5-hour and 7-day
+  usage (green under 50%, yellow under 80%, red above), all from the session's own stream. `review.log` and a
+  piped run get plain text; `NO_COLOR=1` turns colour off, `FORCE_COLOR=1` on.
 - `Ctrl-C` stops the agents and removes the worktree and the lock.
 
 Only one review of a PR runs at a time: starting another while the first runs only says it is already running,
