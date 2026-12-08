@@ -164,10 +164,17 @@ const tail = (text, lines = 60) => text.trim().split('\n').slice(-lines).join('\
 const where = (f) => (f.file ? `\`${f.file}${f.line ? `:${f.line}` : ''}\`` : '');
 const oneLine = (s) => String(s ?? '').replace(/\s*\n+\s*/g, ' ').trim();
 
-function notify(title, text) {
+// macOS only. With terminal-notifier a click opens the PR. A notification osascript shows belongs to Script Editor,
+// which is what a click on it opens: there the repository, the PR and its title are in the text instead.
+function notify({ title, subtitle = '', text, url = '' }) {
   if (process.platform !== 'darwin') return;
-  const q = (s) => JSON.stringify(String(s).slice(0, 200));
-  run('osascript', ['-e', `display notification ${q(text)} with title ${q(title)}`]);
+  const cut = (x) => String(x).slice(0, 200);
+  if (which('terminal-notifier')) {
+    run('terminal-notifier', ['-title', cut(title), '-subtitle', cut(subtitle), '-message', cut(text), ...(url ? ['-open', url, '-group', `prowl ${url}`] : [])]);
+    return;
+  }
+  const q = (x) => JSON.stringify(cut(x));
+  run('osascript', ['-e', `display notification ${q(text)} with title ${q(title)} subtitle ${q(subtitle)}`]);
 }
 
 // ---- arguments, config ------------------------------------------------------------------------------------------
@@ -464,7 +471,12 @@ class Review {
     if (this.post) this.postComment(body);
     else log(`not posting (${this.args.dry ? 'dry run' : 'post: false'}). Report:\n${body}`);
     const c = counts(this.rounds.at(-1).findings);
-    notify(`prowl: ${OUTCOME[outcome].short}`, `PR #${pr.number}: ${c.blocker} blocker, ${c.major} major, ${c.minor} minor`);
+    notify({
+      title: `prowl · ${pr.url.split('/').slice(-3, -2)[0] ?? ''} #${pr.number}`,
+      subtitle: pr.title,
+      text: `${OUTCOME[outcome].icon} ${OUTCOME[outcome].short}: ${c.blocker} blocker, ${c.major} major, ${c.minor} minor`,
+      url: pr.url,
+    });
     log(`done: ${OUTCOME[outcome].short}. ${pr.url}`);
   }
 
@@ -1119,7 +1131,7 @@ const isMain = (() => {
 if (isMain) {
   main().catch((e) => {
     log(`ERROR: ${e instanceof Stop ? e.message : e.stack}`);
-    notify('prowl failed', e.message);
+    notify({ title: 'prowl failed', text: e.message });
     process.exit(1);
   });
 }

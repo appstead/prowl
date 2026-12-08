@@ -56,3 +56,6 @@ fi
 
 echo
 echo "Reviewed repositories: the \"repos\" list in $HERE/config.json."
+if [[ "$(uname)" == Darwin ]] && ! command -v terminal-notifier >/dev/null; then
+  echo "Tip: brew install terminal-notifier, and a click on the notification at the end of a review opens the PR."
+fi

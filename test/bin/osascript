@@ -1,3 +1,5 @@
-#!/bin/sh
-# A silent stand-in for osascript: tests show no notifications.
-exit 0
+#!/usr/bin/env node
+// A silent stand-in for osascript: records the notification next to the fake gh state, shows none.
+const fs = require('node:fs');
+const path = require('node:path');
+if (process.env.FAKE_GH) fs.appendFileSync(path.join(path.dirname(process.env.FAKE_GH), 'notify.jsonl'), JSON.stringify({ bin: path.basename(process.argv[1]), args: process.argv.slice(2) }) + '\n');

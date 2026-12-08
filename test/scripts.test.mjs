@@ -245,6 +245,17 @@ describe('install.sh --shared and setup.sh', () => {
     ]);
   });
 
+  const hasNotifier = spawnSync('sh', ['-c', 'command -v terminal-notifier'], { encoding: 'utf8' }).status === 0;
+  it('setup.sh suggests terminal-notifier on macOS when it is missing', { skip: process.platform !== 'darwin' || hasNotifier }, (t) => {
+    const { dir, install, setupSh } = setup(t);
+    install('--shared', dir);
+
+    const r = setupSh('--no-gh-alias');
+
+    assert.equal(r.code, 0);
+    assert.match(r.out, /Tip: brew install terminal-notifier/);
+  });
+
   it('setup.sh writes /prowl and the gh aliases for the engine of its directory', (t) => {
     const { dir, home, install, setupSh, ghCalls } = setup(t);
     install('--shared', dir);
