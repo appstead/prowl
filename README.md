@@ -334,6 +334,17 @@ The branch on GitHub has moved ahead, so **pull the changes** before committing 
 git pull
 ```
 
+### With Claudestrator
+If [Claudestrator](https://github.com/appstead/claudestrator) is installed (its `claudestrator` command is on `PATH`)
+and the project's Claudestrator has prowl's scenario, named `prowl-<scenario>` (`prowl-review-fix` for `review-fix`),
+every start of prowl (the hook, `gh prc`, `gh prowl`, `/prowl`) hands the review to Claudestrator. You follow it in
+Claudestrator's dashboard, and its engine fixes, pushes and posts the comment. A commit Claudestrator already reviewed,
+or a pull request it still reviews, is not reviewed again, unless you run it with `--force`. Closed pull requests and
+drafts are skipped as before, and `--dry-run` always runs here.
+
+Without that scenario prowl reviews by itself, as before. `PROWL_ENGINE=prowl` always reviews here;
+`PROWL_ENGINE=claudestrator` always hands over, and stops with the reason when it cannot.
+
 ---
 
 ## 7. What appears in the PR
@@ -421,7 +432,7 @@ Security:
 
 | Symptom | Cause and fix |
 |---|---|
-| Nothing happened after the PR was created | the PR was created neither through Claude Code nor through `gh prc` → `gh prowl`. Or the PR is a draft → `reviewDrafts: true` or `gh prowl`. Or it is turned off with `PROWL=0` |
+| Nothing happened after the PR was created | the PR was created neither through Claude Code nor through `gh prc` → `gh prowl`. Or the PR is a draft → `reviewDrafts: true` or `gh prowl`. Or it is turned off with `PROWL=0`. Or Claudestrator took it: the hook's message names its task |
 | `no pull request found` | the branch has no PR, or the active `gh` account cannot see the repository → set `github.account` (3.1) |
 | `gh has no token for account …` | `gh auth login` to add that account |
 | `agent "…" not found` | a name in `reviewers` or `fixer` does not match `name` in `.claude/agents/*.md` |

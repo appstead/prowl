@@ -13,7 +13,8 @@
 //   --force        review again even if this commit was already reviewed with this scenario
 //   --trust        review someone else's PR (its code runs here in the checks): only after reading it
 //   --fg           stay in the foreground (default: detach and return at once)
-// Env: PROWL=0 disables it; CLAUDE_BIN is the claude binary.
+// Env: PROWL=0 disables it; CLAUDE_BIN is the claude binary. With Claudestrator on PATH and prowl's scenario
+//   (prowl-<scenario>) in this project, Claudestrator runs the review instead; PROWL_ENGINE=prowl|claudestrator decides.
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -197,6 +198,42 @@ function parseArgs(argv) {
   return a;
 }
 
+/**
+ * Claudestrator, when it is to run the review: on PATH, with prowl's scenario (`prowl-<name>`) among the project's.
+ * PROWL_ENGINE=prowl keeps the review here; PROWL_ENGINE=claudestrator stops with why when it cannot.
+ */
+function claudestratorFor({ name, repoRoot, env }) {
+  const want = process.env.PROWL_ENGINE ?? '';
+  if (want === 'prowl') return null;
+  if (want && want !== 'claudestrator') die(`PROWL_ENGINE is "${want}": set it to prowl or claudestrator`);
+  const id = `prowl-${name}`;
+  const cli = which('claudestrator');
+  let why = 'claudestrator is not on PATH';
+  if (cli) {
+    const r = run(cli, ['scenarios', '--json'], { cwd: repoRoot, env, timeoutMs: 60000 });
+    let list = null;
+    try {
+      list = r.code === 0 ? JSON.parse(r.stdout) : null;
+    } catch {}
+    if (Array.isArray(list) && list.some((x) => x?.id === id)) return { cli, scenario: id };
+    why = list ? `this project's Claudestrator has no scenario "${id}" (add prowl's library to it)` : `claudestrator scenarios failed: ${oneLine(r.stderr || r.stdout)}`;
+  }
+  if (want === 'claudestrator') die(`PROWL_ENGINE=claudestrator, but ${why}`);
+  return null;
+}
+
+/** Hands the review to Claudestrator: once per commit unless forced, as prowl's own runs. */
+function handOff({ cli, scenario, pr, force, repoRoot, env }) {
+  const r = run(cli, ['start', pr.url, '--scenario', scenario, ...(force ? [] : ['--once']), '--json'], { cwd: repoRoot, env, timeoutMs: 120000 });
+  let started = null;
+  try {
+    started = JSON.parse(r.stdout);
+  } catch {}
+  if (r.code !== 0 || !started?.taskId) die(`Claudestrator did not take PR #${pr.number}: ${oneLine(r.stderr || r.stdout)}`);
+  const said = started.skipped === 'reviewed' ? `already reviewed ${pr.headRefOid.slice(0, 7)}` : started.skipped === 'running' ? 'still reviews it' : started.created ? 'reviews it' : 'has it already';
+  log(`Claudestrator ${said}: task ${started.taskId} ("${scenario}"), in its dashboard`);
+}
+
 function loadConfig(name, dir = HERE) {
   const file = path.join(dir, 'config.json');
   let cfg;
@@ -282,6 +319,13 @@ async function main() {
   // The detached run, the push and the comment all work on this repository: a PR of another one is refused.
   if (!here || !pr.url.startsWith(`${here}/pull/`)) die(`${pr.url} is not a pull request of this repository (${here || 'unknown'}): run prowl from a checkout of its repository`);
 
+  if (!args.dry && pr.state !== 'OPEN') return log(`PR #${pr.number} is ${pr.state.toLowerCase()}, skipping`);
+  if (!args.dry && pr.isDraft && !cfg.reviewDrafts) return log(`PR #${pr.number} is a draft, skipping (reviewDrafts: true in config.json)`);
+
+  // Claudestrator checks whose pull request it is itself: what it does not trust, it asks about.
+  const cs = !args.dry && claudestratorFor({ name: sc.name, repoRoot, env });
+  if (cs) return handOff({ ...cs, pr, force: args.force, repoRoot, env });
+
   // Someone else's PR runs their code here (checks) and feeds their text to agents with your tools: only with --trust.
   const me = cfg.github?.account || gh('api', 'user', '--jq', '.login').stdout.trim();
   if (pr.author?.login && pr.author.login !== me && !args.trust) die(`PR #${pr.number} is by ${pr.author.login}, not ${me}: a normal run would build its code here. Add --trust to review it anyway: nothing is then built or pushed, fixes stay on a local branch.`);
@@ -300,9 +344,6 @@ async function main() {
     const editors = [...new Set(ed.stdout.split('\n').filter((l) => l && l !== 'null' && l !== me))];
     if (editors.length) die(`${editors.join(', ')} edited the title or description of PR #${pr.number}: that text steers the agents. Add --trust to review it anyway: nothing is then built or pushed, fixes stay on a local branch.`);
   }
-
-  if (!args.dry && pr.state !== 'OPEN') return log(`PR #${pr.number} is ${pr.state.toLowerCase()}, skipping`);
-  if (!args.dry && pr.isDraft && !cfg.reviewDrafts) return log(`PR #${pr.number} is a draft, skipping (reviewDrafts: true in config.json)`);
 
   const stateDir = path.join(run('git', ['rev-parse', '--path-format=absolute', '--git-common-dir']).stdout.trim(), 'prowl', `pr-${pr.number}`);
   fs.mkdirSync(stateDir, { recursive: true });
