@@ -944,7 +944,7 @@ describe('the notification at the end says which PR, and with terminal-notifier 
     const p = project(t);
     p.script({ 'rev-a': [verdict([])] });
 
-    ok(p.run(FG, { PATH: `${path.join(ROOT, 'test', 'bin-notifier')}${path.delimiter}${p.env().PATH}` }));
+    ok(p.run(FG));
 
     const [n] = notified(p);
     assert.equal(n.bin, 'terminal-notifier');
@@ -958,8 +958,13 @@ describe('the notification at the end says which PR, and with terminal-notifier 
   it('falls back to osascript, with the same text', (t) => {
     const p = project(t);
     p.script({ 'rev-a': [verdict([])] });
+    // The fakes without terminal-notifier, and no PATH directory that has a real one.
+    const bin = path.join(p.base, 'bin');
+    fs.mkdirSync(bin);
+    for (const f of fs.readdirSync(path.join(ROOT, 'test', 'bin')).filter((f) => f !== 'terminal-notifier')) fs.symlinkSync(path.join(ROOT, 'test', 'bin', f), path.join(bin, f));
+    const rest = process.env.PATH.split(path.delimiter).filter((d) => !fs.existsSync(path.join(d, 'terminal-notifier')));
 
-    ok(p.run(FG));
+    ok(p.run(FG, { PATH: [bin, ...rest].join(path.delimiter) }));
 
     const [n] = notified(p);
     assert.equal(n.bin, 'osascript');
