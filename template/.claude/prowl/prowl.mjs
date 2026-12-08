@@ -158,15 +158,41 @@ function loadConfig(name, dir = HERE) {
   return { cfg, sc };
 }
 
+// ---- checkout -----------------------------------------------------------------------------------------------------
+// owner/name of a GitHub URL or remote: https://github.com/o/n(.git), git@github.com:o/n.git, an ssh host alias.
+const repoOf = (url) => url.trim().replace(/\.git$/, '').replace(/\/+$/, '').match(/[:/]([^/:\s]+)\/([^/:\s]+)$/)?.slice(1).join('/').toLowerCase() ?? '';
+const originOf = (dir) => {
+  const r = run('git', ['config', '--get', 'remote.origin.url'], { cwd: dir });
+  return r.code === 0 ? repoOf(r.stdout) : '';
+};
+const topOf = (dir) => {
+  const r = run('git', ['rev-parse', '--show-toplevel'], { cwd: dir });
+  return r.code === 0 ? r.stdout.trim() : '';
+};
+
+// The checkout to review in: the current one, or for a PR link given elsewhere, the clone of the link's repository
+// that sits next to the repository (or directory) prowl is installed in.
+function findCheckout(pr) {
+  const here = topOf(process.cwd());
+  const want = pr.match(/^https?:\/\/[^/]+\/([^/\s]+\/[^/\s]+)\/pull\/\d+/)?.[1].toLowerCase();
+  if (!want || (here && originOf(here) === want)) return here || die('not inside a git repository');
+  const parent = path.dirname(topOf(HERE) || HERE);
+  const found = fs.readdirSync(parent, { withFileTypes: true })
+    .filter((e) => e.isDirectory() && fs.existsSync(path.join(parent, e.name, '.git')))
+    .map((e) => path.join(parent, e.name))
+    .filter((d) => originOf(d) === want);
+  if (found.length === 1) return found[0];
+  if (found.length > 1) die(`more than one checkout of ${want} in ${parent} (${found.map((d) => path.basename(d)).join(', ')}): run prowl from the one to use`);
+  return die(`no checkout of ${want} in ${parent}: clone it there, or run prowl from its checkout`);
+}
+
 // ---- main -------------------------------------------------------------------------------------------------------
 async function main() {
   if (process.env.PROWL === '0' || process.env.PROWL_RUNNING) return;
   const args = parseArgs(process.argv.slice(2));
   const { cfg, sc } = loadConfig(args.scenario);
 
-  const top = run('git', ['rev-parse', '--show-toplevel']);
-  if (top.code !== 0) die('not inside a git repository');
-  const repoRoot = top.stdout.trim();
+  const repoRoot = findCheckout(args.pr);
   process.chdir(repoRoot);
 
   // gh as the account this repo is configured for, not whichever is active.

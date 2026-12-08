@@ -257,8 +257,15 @@ git commit -m "chore: add prowl PR review"
 gh prowl                          # PR поточної гілки, сценарій за замовчуванням
 gh prowl 42                       # конкретний PR
 gh prowl 42 --scenario review-only
+gh prowl https://github.com/owner/name/pull/42 --fg   # за лінком, з будь-якої теки (спільна тека, 2.1)
 ```
 Або в Claude Code: `/prowl`, `/prowl 42`, `/prowl 42 --scenario strict`.
+
+**За лінком з будь-якої теки.** Якщо prowl встановлено спільною текою (2.1), лінк на PR можна дати з будь-якої теки,
+не лише з копії репо. prowl шукає клон репо з лінка серед сусідніх тек того репо, де лежить спільна тека: для
+`~/work/team-tools/prowl` це теки `~/work/*`. Підходить тека, у якої `origin` вказує на `owner/name` з лінка
+(https чи ssh, зокрема з ssh-аліасом хоста). Ревю, фікси, хуки і стан у `.git/prowl/` ідуть у цьому клоні, як при
+запуску з нього самого. Якщо клону немає або їх кілька, prowl зупиняється і пише, що зробити.
 
 **Чужий PR** (автор не ви і не `github.account`) prowl ревюить лише з `--trust`. У такому прогоні prowl **нічого не
 збирає і не пушить**: `checks` не запускаються, а фікс комітиться лише на локальну гілку `prowl/pr-<N>` (🙋). Прочитайте
@@ -390,6 +397,7 @@ Fixes pushed to `feat/x`: `a1b2c3d` (run `git pull` on your branch).
 | `… also pushed to <branch> … Add --trust` | у вашу гілку пушив хтось інший. Прочитайте його коміти, потім `gh prowl N --trust` |
 | `… edited the title or description of PR #N … Add --trust` | опис PR змінював хтось інший. Прочитайте його, потім `gh prowl N --trust` |
 | `… is not a pull request of this repository` | запустіть prowl з копії того репозиторію, де відкрито PR |
+| `no checkout of owner/name in …` | для запуску за лінком склонуйте репо поруч зі спільною текою або запустіть prowl з його копії |
 | ❌ review failed | у пізнішому раунді впали всі рев'юери (ліміт підписки?). Звіт показує попередній раунд → `gh prowl N` пізніше |
 | `a review of PR #N is already running` | дочекайтеся завершення або перевірте `.git/prowl/pr-<N>/running.pid` |
 | ❌ checks red | тести падали й після фіксу. Вивід є в Notes коментаря. Нічого не закомічено |

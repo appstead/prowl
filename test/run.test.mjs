@@ -769,3 +769,56 @@ describe('shared install: one directory reviews many repositories', () => {
     assert.ok(!p.ghCalls().some((c) => c.args[0] === 'pr'), 'the PR was not looked up');
   });
 });
+
+describe('a PR link run from anywhere: the review runs in the clone next to the shared install', () => {
+  // base/tools is the repository prowl is installed in; base/work, its sibling, is the clone of o/r.
+  function linked(t, { clone = true } = {}) {
+    const p = project(t);
+    const tools = path.join(p.base, 'tools');
+    git(p.base, 'init', '-q', tools);
+    const dir = path.join(tools, 'prowl');
+    fs.renameSync(path.join(p.work, '.claude/prowl'), dir);
+    fs.renameSync(path.join(p.work, '.claude/agents'), path.join(dir, 'agents'));
+    // origin names GitHub, as a real clone does; git itself is sent to the bare repository.
+    git(p.work, 'remote', 'set-url', 'origin', 'git@github.com:O/R.git');
+    git(p.work, 'config', `url.${p.origin}.insteadOf`, 'git@github.com:O/R.git');
+    if (!clone) fs.renameSync(p.work, path.join(p.base, 'elsewhere'));
+    const run = (cwd, pr = 'https://github.com/o/r/pull/7') => {
+      const r = spawnSync(process.execPath, [path.join(dir, 'prowl.mjs'), pr, '--fg'], { cwd, env: p.env(), encoding: 'utf8', timeout: 60000 });
+      return { code: r.status, stdout: r.stdout, stderr: r.stderr };
+    };
+    return { p, run };
+  }
+
+  it('reviews in the sibling clone of the link\'s repository, from a directory that is no checkout', (t) => {
+    const { p, run } = linked(t);
+    p.script({ 'rev-a': [verdict([])] });
+
+    const res = run(p.home);
+
+    ok(res);
+    assert.equal(p.calls('rev-a')[0].cwd.startsWith(p.tmp), true, 'reviewed in a worktree');
+    assert.match(comment(p), /Passed/);
+    assert.ok(fs.readdirSync(p.stateDir).some((f) => f.startsWith('done-')), 'its state is in that clone');
+  });
+
+  it('stops when no sibling is a clone of the link\'s repository', (t) => {
+    const { p, run } = linked(t, { clone: false });
+    fs.renameSync(path.join(p.base, 'elsewhere'), path.join(p.home, 'work'));
+
+    const res = run(p.home);
+
+    assert.equal(res.code, 1);
+    assert.match(res.stderr, new RegExp(`no checkout of o/r in ${p.base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}: clone it there, or run prowl from its checkout`));
+    assert.deepEqual(p.calls(), []);
+  });
+
+  it('without a link, outside a checkout, still says it needs one', (t) => {
+    const { p, run } = linked(t);
+
+    const res = run(p.home, '7');
+
+    assert.equal(res.code, 1);
+    assert.match(res.stderr, /not inside a git repository/);
+  });
+});
