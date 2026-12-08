@@ -429,7 +429,7 @@ describe('claude: one agent session', () => {
   });
 
   it('keeps multi-byte text whole across output chunks', async (t) => {
-    const summary = 'Перевірено ✅ '.repeat(20000);
+    const summary = 'Reviewed ✅ — café '.repeat(20000);
     const { ask } = setup(t, { 'rev-a': [{ output: { summary, findings: [] } }] });
     assert.equal((await ask()).value.summary, summary);
   });

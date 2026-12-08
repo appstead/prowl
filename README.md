@@ -2,148 +2,148 @@
 
 # prowl 🦉
 
-*to prowl* — тихо нишпорити, вистежувати. А ще це **PR** + **owl**.
+*to prowl*: to move about quietly, to stalk. It is also **PR** + **owl**.
 
-Локальне ревю pull request'ів агентами Claude Code. Воно запускається на ноуті автора PR і використовує
-його підписку Claude, тож нічого не треба налаштовувати в CI і нікуди копіювати токени.
+A local pull request review by Claude Code agents. It runs on the PR author's laptop and uses their Claude
+subscription, so there is nothing to set up in CI and no token to copy anywhere.
 
-Як проходить ревю:
+How a review goes:
 
-1. Ви створюєте PR, і ревю стартує саме у фоні.
-2. Один або два рев'юери **паралельно** перевіряють PR. Кожна знахідка має рівень **blocker / major / minor**.
-3. Поки знахідок більше, ніж дозволяє сценарій, агент-фіксер **виправляє** їх. Після цього проганяються перевірки
-   (тести), а виправлення **комітиться і пушиться** в гілку PR.
-4. Наступний раунд перевіряє PR знову і спершу дивиться, чи справді виправлено знахідки попереднього раунду.
-5. Коли знахідок стало не більше за ліміт або раунди закінчились, у PR з'являється **один коментар** з результатом.
-6. Ревю можна будь-коли **запустити повторно** вручну.
+1. You create a PR, and the review starts by itself in the background.
+2. One or two reviewers check the PR **in parallel**. Each finding has a severity: **blocker / major / minor**.
+3. While there are more findings than the scenario allows, a fixer agent **fixes** them. Then the checks (tests)
+   run, and the fix is **committed and pushed** to the PR branch.
+4. The next round reviews the PR again, and first checks that the previous round's findings were really fixed.
+5. Once the findings are within the limit or the rounds run out, **one comment** with the result appears in the PR.
+6. You can **run the review again** by hand at any time.
 
 ---
 
-## 1. Що потрібно
+## 1. Requirements
 
-| Що | Перевірка | Як встановити |
+| What | Check | How to install |
 |---|---|---|
-| Claude Code з підпискою Pro, Max, Team або Enterprise, у який ви залогінені | `claude --version` | https://claude.com/claude-code |
-| GitHub CLI, залогінений в акаунт із доступом до репо | `gh auth status` | `brew install gh`, потім `gh auth login` |
+| Claude Code with a Pro, Max, Team or Enterprise subscription, logged in | `claude --version` | https://claude.com/claude-code |
+| GitHub CLI, logged in to an account with access to the repository | `gh auth status` | `brew install gh`, then `gh auth login` |
 | Node.js 18+ | `node --version` | `brew install node` |
 | jq | `jq --version` | `brew install jq` |
-| git з правом push у репо | `git push --dry-run` | — |
+| git with push access to the repository | `git push --dry-run` | — |
 
-> На Linux усе працює так само, тільки без сповіщень macOS.
+> On Linux everything works the same, just without macOS notifications.
 
 ---
 
-## 2. Встановлення в репозиторій
+## 2. Installing into a repository
 
 ```bash
-cd /шлях/до/prowl
-./install.sh /шлях/до/вашого/репо
+cd /path/to/prowl
+./install.sh /path/to/your/repo
 ```
 
-Інсталятор створює або оновлює такі файли:
+The installer creates or updates these files:
 
 ```
-<репо>/.claude/
+<repo>/.claude/
 ├── agents/
-│   ├── prowl-reviewer.md            рев'юер: коректність, тести, правила репо, scope
-│   ├── prowl-security-reviewer.md   рев'юер: тільки безпека
-│   ├── prowl-tests-reviewer.md      рев'юер: тільки покриття тестами (альтернатива другому)
-│   └── prowl-fixer.md               фіксер знахідок
+│   ├── prowl-reviewer.md            reviewer: correctness, tests, repository rules, scope
+│   ├── prowl-security-reviewer.md   reviewer: security only
+│   ├── prowl-tests-reviewer.md      reviewer: test coverage only (an alternative second reviewer)
+│   └── prowl-fixer.md               fixes the findings
 ├── prowl/
-│   ├── config.json               налаштування і сценарії  ← редагуєте ви
-│   ├── scenario.md               інструкції прогону для цього репо  ← редагуєте ви
-│   ├── prowl.mjs                рушій (не редагувати, оновлюється інсталятором)
-│   └── pr-create-hook.sh         хук Claude Code
-├── commands/prowl.md         slash-команда /prowl
-└── settings.json                 сюди додається хук (ваші налаштування в цьому файлі зберігаються)
+│   ├── config.json               settings and scenarios  ← you edit it
+│   ├── scenario.md               run instructions for this repository  ← you edit it
+│   ├── prowl.mjs                the engine (do not edit, the installer updates it)
+│   └── pr-create-hook.sh         Claude Code hook
+├── commands/prowl.md         the /prowl slash command
+└── settings.json                 the hook is added here (your own settings in this file are kept)
 ```
 
-Також інсталятор додає два глобальні аліаси `gh`: `gh prc` і `gh prowl` (див. розділ 6). Якщо вони не потрібні,
-додайте прапорець `--no-gh-alias`.
+The installer also adds two global `gh` aliases: `gh prc` and `gh prowl` (see section 6). If you do not want
+them, add the `--no-gh-alias` flag.
 
-**Повторний запуск `install.sh`** оновлює рушій. При цьому він **не чіпає** ваші `config.json`, `scenario.md` і
-агентів. Щоб усе ж перезаписати їх шаблонними версіями, є прапорці `--force-config` і `--force-agents`.
+**Running `install.sh` again** updates the engine. It **does not touch** your `config.json`, `scenario.md` and
+agents. To overwrite them with the template versions anyway, use the `--force-config` and `--force-agents` flags.
 
-### 2.1. Одна спільна тека для багатьох репо (`--shared`)
+### 2.1. One shared directory for many repositories (`--shared`)
 
-Коли ревю потрібне в кількох репо, prowl можна тримати в **одній** теці, наприклад у спільному репо команди.
-У самих репо тоді немає жодного файлу prowl.
+When you want reviews in several repositories, prowl can live in **one** directory, for example in a team's
+shared repository. The repositories themselves then hold no prowl files at all.
 
 ```bash
-cd /шлях/до/prowl
-./install.sh --shared /шлях/до/спільного-репо/prowl
+cd /path/to/prowl
+./install.sh --shared /path/to/shared-repo/prowl
 ```
 
 ```
-<тека>/
-├── agents/prowl-*.md        агенти  ← редагуєте ви
-├── config.json             налаштування, сценарії і список репо  ← редагуєте ви
-├── scenario.md             інструкції прогону  ← редагуєте ви
-├── prowl.mjs                рушій (оновлюється інсталятором)
-├── pr-create-hook.sh       хук Claude Code
-└── setup.sh                підключення теки на машині
+<dir>/
+├── agents/prowl-*.md        agents  ← you edit them
+├── config.json             settings, scenarios and the list of repositories  ← you edit it
+├── scenario.md             run instructions  ← you edit it
+├── prowl.mjs                the engine (the installer updates it)
+├── pr-create-hook.sh       Claude Code hook
+└── setup.sh                wires the directory up on a machine
 ```
 
-1. Впишіть у `config.json` репо, які треба ревюити: `"repos": ["owner/name", ...]`. Хук спрацьовує після
-   **кожного** `gh pr create` на машині, а ревю йде лише для репо зі списку. Для решти в сесії з'являється
-   рядок `… is not in "repos" …, skipping`.
-2. Закомітьте теку, щоб її отримала команда.
-3. Кожен, хто хоче ревю, один раз запускає на своїй машині `<тека>/setup.sh`. Скрипт додає хук у
-   `~/.claude/settings.json` (або в `$CLAUDE_CONFIG_DIR`), створює команду `/prowl` у `~/.claude/commands/` і
-   ставить аліаси `gh prc` і `gh prowl`. Аліаси можна пропустити прапорцем `--no-gh-alias`. Після переміщення
-   теки `setup.sh` треба запустити ще раз: він замінить хук зі старим шляхом.
+1. List the repositories to review in `config.json`: `"repos": ["owner/name", ...]`. The hook fires after
+   **every** `gh pr create` on the machine, and a review runs only for the repositories in the list. For the
+   rest, the session shows the line `… is not in "repos" …, skipping`.
+2. Commit the directory so the team gets it.
+3. Everyone who wants reviews runs `<dir>/setup.sh` once on their machine. The script adds the hook to
+   `~/.claude/settings.json` (or to `$CLAUDE_CONFIG_DIR`), creates the `/prowl` command in `~/.claude/commands/`
+   and sets the `gh prc` and `gh prowl` aliases. The `--no-gh-alias` flag skips the aliases. After moving the
+   directory, run `setup.sh` again: it replaces the hook that has the old path.
 
-Агенти шукаються спершу в `.claude/agents/` самого репо, потім у `<тека>/agents/`, потім у `~/.claude/agents/`.
-Стан і логи прогонів, як і раніше, лежать у `.git/prowl/` кожного репо. Не встановлюйте prowl в один репо
-двома способами одночасно: тоді спрацюють обидва хуки, і другий лише повідомить, що ревю вже йде.
+Agents are looked up first in the repository's own `.claude/agents/`, then in `<dir>/agents/`, then in
+`~/.claude/agents/`. Run state and logs still live in each repository's `.git/prowl/`. Do not install prowl into
+one repository both ways at once: both hooks would fire, and the second would only say a review is already running.
 
 ---
 
-## 3. Налаштування
+## 3. Configuration
 
-### 3.1. Акаунт GitHub (якщо у вас їх кілька)
+### 3.1. GitHub account (if you have several)
 
-Ревю використовує **активний** акаунт `gh`. Якщо активний акаунт не бачить цей репо, вкажіть потрібний у
-`.claude/prowl/config.json`:
+The review uses the **active** `gh` account. If the active account cannot see this repository, set the right one
+in `.claude/prowl/config.json`:
 
 ```json
 "github": { "account": "your-github-login" }
 ```
 
-Тоді всі виклики `gh` в межах ревю підуть від цього акаунта, а глобальний `gh` не перемкнеться.
-Подивитися, які акаунти залогінені, можна командою `gh auth status`.
+Every `gh` call of the review then goes through that account, and the global `gh` does not switch.
+`gh auth status` shows which accounts are logged in.
 
-> Акаунт Claude визначається тим, від якого профілю запущено Claude Code. Якщо у вас кілька профілів через
-> `CLAUDE_CONFIG_DIR`, хук бере профіль поточної сесії. Для `gh prc` і `gh prowl` з терміналу експортуйте
-> `CLAUDE_CONFIG_DIR` у `~/.zshrc`, інакше використається `~/.claude`.
+> The Claude account is the one of the profile Claude Code runs with. If you have several profiles through
+> `CLAUDE_CONFIG_DIR`, the hook uses the current session's profile. For `gh prc` and `gh prowl` from a terminal,
+> export `CLAUDE_CONFIG_DIR` in `~/.zshrc`, otherwise `~/.claude` is used.
 
-### 3.2. `config.json`: загальні поля
+### 3.2. `config.json`: general fields
 
-| Поле | За замовчуванням | Що означає |
+| Field | Default | Meaning |
 |---|---|---|
-| `language` | `"Ukrainian"` | мова текстів знахідок і коментаря |
-| `attribution` | `true` | `false` прибирає з коментаря згадку Claude Code і вартість (для репо, де текст PR не може називати AI-асистента) |
-| `defaultScenario` | `"review-fix"` | сценарій, який запускається автоматично |
-| `reviewDrafts` | `false` | чи ревюити draft-PR автоматично |
-| `agentTimeoutMin` | `30` | після скількох хвилин агент примусово зупиняється |
-| `github.account` | `""` | акаунт `gh` для цього репо (див. 3.1) |
-| `repos` | немає (усі репо) | лише для спільної теки (2.1): список `"owner/name"`, які ревюяться. Решта пропускається. `[]` вимикає ревю всюди |
-| `worktreeFiles` | `[]` | незакомічені файли, без яких не запускаються перевірки, напр. `["local.properties"]`, `[".env.test"]`. Вони копіюються в робочу копію ревю і **ніколи не комітяться** |
-| `worktreeLinks` | `[]` | незакомічені **теки**, без яких не працюють перевірки чи git-хуки коміту, напр. `["node_modules", "backend/node_modules"]`. Вони не копіюються, а підключаються посиланням (symlink) на час фіксу. Агентам вони недоступні, і вони **ніколи не комітяться**. Можна дати шаблон: `"**/node_modules"` бере всі такі теки на будь-якій глибині, крім відстежуваних git і вкладених у вже знайдену. Шаблон, що нічого не знайшов, не вважається помилкою, тож один спільний конфіг (2.1) підходить для різних репо |
-| `secretFiles` | `[".env", ".env.local", "keystore.properties"]` | файли `ключ=значення` з секретами. Значення ключів, схожих на секрет (`password`, `token`, `secret`, `apiKey`…), з них і з `worktreeFiles` **вирізаються** з коментаря як `[redacted]` |
-| `agents.<ім'я>.model` | opus для `prowl-reviewer`, sonnet для решти | модель агента: `opus`, `sonnet`, `haiku` або повний ID |
-| `agents.<ім'я>.effort` | `high` / `medium` | `low`, `medium`, `high`, `xhigh`, `max` |
-| `agents.<ім'я>.timeoutMin` | — | окремий таймаут для цього агента |
-| `agents.<ім'я>.budgetUsd` | — | ліміт вартості однієї сесії агента в доларах API-еквівалента (`claude --max-budget-usd`). Досягнувши його, сесія зупиняється |
+| `language` | `"Ukrainian"` | language of the findings and the comment |
+| `attribution` | `true` | `false` removes the mention of Claude Code and the cost from the comment (for repositories where PR text may not name an AI assistant) |
+| `defaultScenario` | `"review-fix"` | the scenario that runs automatically |
+| `reviewDrafts` | `false` | whether draft PRs are reviewed automatically |
+| `agentTimeoutMin` | `30` | after how many minutes an agent is stopped |
+| `github.account` | `""` | the `gh` account for this repository (see 3.1) |
+| `repos` | none (every repository) | shared directory only (2.1): the `"owner/name"` repositories to review. The rest are skipped. `[]` turns reviews off everywhere |
+| `worktreeFiles` | `[]` | uncommitted files the checks cannot run without, e.g. `["local.properties"]`, `[".env.test"]`. They are copied into the review's working copy and **never committed** |
+| `worktreeLinks` | `[]` | uncommitted **directories** the checks or the commit's git hooks cannot work without, e.g. `["node_modules", "backend/node_modules"]`. They are not copied but linked (symlink) for the time of the fix. Agents cannot reach them, and they are **never committed**. A pattern works too: `"**/node_modules"` takes every such directory at any depth, except ones git tracks and ones inside a directory already found. A pattern that finds nothing is not an error, so one shared config (2.1) fits different repositories |
+| `secretFiles` | `[".env", ".env.local", "keystore.properties"]` | `key=value` files with secrets. The values of secret-looking keys (`password`, `token`, `secret`, `apiKey`…) from them and from `worktreeFiles` are **cut** from the comment as `[redacted]` |
+| `agents.<name>.model` | opus for `prowl-reviewer`, sonnet for the rest | the agent's model: `opus`, `sonnet`, `haiku` or a full ID |
+| `agents.<name>.effort` | `high` / `medium` | `low`, `medium`, `high`, `xhigh`, `max` |
+| `agents.<name>.timeoutMin` | — | a timeout for this agent alone |
+| `agents.<name>.budgetUsd` | — | the cost limit of one agent session, in API-equivalent dollars (`claude --max-budget-usd`). On reaching it, the session stops |
 
-### 3.3. Сценарії
+### 3.3. Scenarios
 
-Сценарій описує, **хто** ревюить, **що** фіксити і **коли зупинитися**. Сценаріїв може бути скільки завгодно,
-кожен під своїм ім'ям у `scenarios`.
+A scenario says **who** reviews, **what** to fix and **when to stop**. There can be any number of scenarios, each
+under its own name in `scenarios`.
 
 ```json
 "review-fix": {
-  "description": "Два рев'юери, фікс blocker і major, пуш, повтор",
+  "description": "Two reviewers at once; blocker and major are fixed, pushed and reviewed again",
   "instructions": "scenario.md",
   "reviewers": ["prowl-reviewer", "prowl-security-reviewer"],
   "parallel": true,
@@ -159,27 +159,27 @@ cd /шлях/до/prowl
 }
 ```
 
-| Поле | Що означає |
+| Field | Meaning |
 |---|---|
-| `description` | короткий опис сценарію для людей. Рушій його не використовує |
-| `reviewers` | 1 або 2 агенти (див. `parallel`), кожен в окремій сесії Claude. Знахідки обох зливаються: дві знахідки на одному рядку стають однією з вищим рівнем. Окремий рев'юер можна задати об'єктом з власною моделлю: `{ "agent": "prowl-reviewer", "model": "sonnet", "effort": "medium" }` |
-| `parallel` | `true` (за замовчуванням): рев'юери працюють одночасно. `false`: один за одним, удвічі довше, зате вдвічі менше одночасного навантаження на ліміт підписки |
-| `fixer` | агент, який виправляє знахідки (за замовчуванням `prowl-fixer`). Свого можна зробити так само, як рев'юера (див. 3.5). Якщо `fix` порожній, фіксер не запускається |
-| `fixerOptions` | модель, effort і ліміт вартості фіксера лише для цього сценарію: `{ "model": "sonnet", "effort": "medium", "budgetUsd": 2 }`. Перекриває `agents.<ім'я>` (як і об'єкт рев'юера в `reviewers`) |
-| `fix` | рівні знахідок, які фіксер виправляє автоматично. `[]` означає лише ревю, без змін коду |
-| `rounds` | максимальна **кількість раундів ревю**. Фікс відбувається між раундами, тому `3` означає щонайбільше 3 ревю і 2 фікси. Останнім завжди є ревю, тож кожен фікс перевіряється |
-| `until` | **ліміт знахідок, до якого триває ревю**: цикл зупиняється, щойно кількість знахідок кожного вказаного рівня не перевищує число. `{ "blocker": 0, "major": 0 }` означає «доки є хоч один blocker або major». `{ "blocker": 0, "major": 2 }` допускає до двох major. Рівень, якого немає в `until`, не враховується |
-| `checks` | команди перевірки (тести, лінт), які запускаються після кожного фіксу в корені репо. Якщо перевірки червоні, фіксер отримує їхній вивід і пробує ще раз, усього до `checkAttempts` спроб. Якщо вони так і лишаються червоними, **нічого не комітиться** і цикл зупиняється |
-| `fixerBash` | shell-команди, які фіксеру дозволено запускати (префікси, напр. `"npx prettier"`). Команди з `checks` фіксер сам **не** запускає: їх проганяє prowl і віддає йому вивід |
-| `push` | `true`: фікси пушаться в гілку PR. `false`: лишаються на локальній гілці `prowl/pr-<N>` |
-| `post` | `true`: результат публікується коментарем у PR |
-| `instructions` | файл з інструкціями прогону, шлях відносно `.claude/prowl/` |
+| `description` | a short description of the scenario for people. The engine does not use it |
+| `reviewers` | 1 or 2 agents (see `parallel`), each in its own Claude session. The findings of both are merged: two findings on the same line become one with the higher severity. A reviewer can be given as an object with its own model: `{ "agent": "prowl-reviewer", "model": "sonnet", "effort": "medium" }` |
+| `parallel` | `true` (default): the reviewers work at the same time. `false`: one after the other, twice as long, but half the concurrent load on the subscription limit |
+| `fixer` | the agent that fixes the findings (default `prowl-fixer`). You can make your own the same way as a reviewer (see 3.5). If `fix` is empty, the fixer does not run |
+| `fixerOptions` | the fixer's model, effort and cost limit for this scenario only: `{ "model": "sonnet", "effort": "medium", "budgetUsd": 2 }`. Overrides `agents.<name>` (as a reviewer object in `reviewers` does) |
+| `fix` | the severities the fixer fixes automatically. `[]` means review only, no code changes |
+| `rounds` | the maximum **number of review rounds**. A fix happens between rounds, so `3` means at most 3 reviews and 2 fixes. The last step is always a review, so every fix is checked |
+| `until` | **the finding limit the review runs until**: the loop stops as soon as the number of findings of each listed severity is no more than its number. `{ "blocker": 0, "major": 0 }` means "while there is any blocker or major". `{ "blocker": 0, "major": 2 }` allows up to two major. A severity missing from `until` is not counted |
+| `checks` | check commands (tests, lint) that run after each fix in the repository root. If the checks are red, the fixer gets their output and tries again, up to `checkAttempts` attempts in all. If they stay red, **nothing is committed** and the loop stops |
+| `fixerBash` | shell commands the fixer may run (prefixes, e.g. `"npx prettier"`). The fixer does **not** run the `checks` commands itself: prowl runs them and gives it the output |
+| `push` | `true`: fixes are pushed to the PR branch. `false`: they stay on the local branch `prowl/pr-<N>` |
+| `post` | `true`: the result is posted as a comment in the PR |
+| `instructions` | the file with run instructions, path relative to `.claude/prowl/` |
 
-Два готові сценарії:
-- **`review-fix`** (за замовчуванням): два рев'юери, фікс blocker і major, тести, пуш, до 3 раундів.
-- **`review-only`**: один рев'юер, один раунд, лише коментар.
+Two ready scenarios:
+- **`review-fix`** (default): two reviewers, blocker and major fixed, tests, push, up to 3 rounds.
+- **`review-only`**: one reviewer, one round, a comment only.
 
-Приклади інших налаштувань:
+Examples of other setups:
 
 ```json
 "quick":  { "reviewers": ["prowl-reviewer"], "fix": ["blocker"], "rounds": 2, "until": { "blocker": 0 } },
@@ -187,255 +187,265 @@ cd /шлях/до/prowl
             "rounds": 4, "until": { "blocker": 0, "major": 0, "minor": 3 }, "checks": ["npm test", "npm run lint"] }
 ```
 
-### 3.4. Інструкції прогону: `scenario.md`
+### 3.4. Run instructions: `scenario.md`
 
-Цей текст отримують **усі рев'юери і фіксер у кожному раунді**. Сюди пишіть специфіку репо:
-- на що звертати особливу увагу (гроші, авторизація, міграції, публічний API);
-- що ігнорувати (згенерований код, певні папки);
-- правила проєкту, якщо їх немає в `CLAUDE.md`.
+**Every reviewer and the fixer get this text in every round.** Put what is specific to the repository here:
+- what to watch closely (money, authorization, migrations, public API);
+- what to ignore (generated code, certain directories);
+- project rules, if `CLAUDE.md` does not have them.
 
-Якщо потрібні різні інструкції для різних сценаріїв, створіть ще один файл і вкажіть його в полі `instructions`
-потрібного сценарію.
+If different scenarios need different instructions, create another file and name it in the `instructions` field
+of that scenario.
 
-### 3.5. Агенти
+### 3.5. Agents
 
-Агенти — це звичайні [субагенти Claude Code](https://code.claude.com/docs/en/sub-agents): Markdown-файли в
-`.claude/agents/`. У frontmatter задаються `name`, `description` і `tools`, а тіло файлу — це інструкція агенту.
+Agents are ordinary [Claude Code subagents](https://code.claude.com/docs/en/sub-agents): Markdown files in
+`.claude/agents/`. The frontmatter sets `name`, `description` and `tools`, and the body is the agent's instruction.
 
-- **Змінити поведінку рев'юера**: відредагуйте його файл.
-- **Додати свого рев'юера**: скопіюйте `prowl-reviewer.md` у `prowl-<щось>.md`, змініть `name` і текст, а потім
-  впишіть ім'я в `reviewers` потрібного сценарію.
-- Severity, формат відповіді та правила раундів задає рушій. Їх в агенті описувати не треба.
-- Інструменти задає рушій, а не поле `tools` в агенті. Рев'юерам доступні лише Read, Grep і Glob:
-  diff і опис PR вони отримують від рушія, а shell і токена GitHub не мають. Фіксер може редагувати код, але комітить і пушить сам рушій.
-- Агенти беруться з **вашої** робочої копії (`.claude/agents/`), а не з PR. Тому зміну агента в PR prowl не
-  використає, доки ви її не змерджите.
+- **Change a reviewer's behaviour**: edit its file.
+- **Add your own reviewer**: copy `prowl-reviewer.md` to `prowl-<something>.md`, change `name` and the text, then
+  put the name in `reviewers` of the scenario you want.
+- The engine sets the severities, the answer format and the round rules. The agent does not need to describe them.
+- The engine sets the tools, not the agent's `tools` field. Reviewers get only Read, Grep and Glob: the engine gives
+  them the diff and the PR description, and they have no shell and no GitHub token. The fixer may edit code, but
+  the engine itself commits and pushes.
+- Agents come from **your** working copy (`.claude/agents/`), not from the PR. So prowl does not use an agent
+  changed in a PR until you merge it.
 
 ---
 
-## 4. Перший пробний запуск (нічого не змінює на GitHub)
+## 4. A first dry run (changes nothing on GitHub)
 
 ```bash
-cd /шлях/до/репо
-node .claude/prowl/prowl.mjs <номер PR> --dry-run --fg
+cd /path/to/repo
+node .claude/prowl/prowl.mjs <PR number> --dry-run --fg
 ```
 
-- `--dry-run`: фікси комітяться на локальну гілку `prowl/pr-<N>` (без пушу), коментар не публікується.
-- `--fg`: прогін іде в цьому терміналі, видно кожен крок.
-- Для dry-run підходить будь-який PR, зокрема вже змерджений.
+- `--dry-run`: fixes are committed to the local branch `prowl/pr-<N>` (no push), no comment is posted.
+- `--fg`: the run goes in this terminal, every step is visible.
+- Any PR fits a dry run, a merged one included.
 
-Наприкінці ви побачите готовий текст коментаря. Знайдені фікси можна подивитися командою
-`git log -p main..prowl/pr-<N>`, а прибрати гілку — `git branch -D prowl/pr-<N>`.
+At the end you see the finished comment text. `git log -p main..prowl/pr-<N>` shows the fixes, and
+`git branch -D prowl/pr-<N>` removes the branch.
 
 ---
 
-## 5. Закомітьте налаштування
+## 5. Commit the setup
 
 ```bash
 git add .claude/
 git commit -m "chore: add prowl PR review"
 ```
 
-Після цього кожен у команді, хто має Claude Code, отримає хук і `/prowl`. Ревю завжди йде з підписки того,
-хто створює PR. Аліаси `gh prc`/`gh prowl` кожен встановлює собі сам: `./install.sh <репо>`.
+After that, everyone on the team who has Claude Code gets the hook and `/prowl`. A review always runs on the
+subscription of whoever creates the PR. Everyone installs the `gh prc`/`gh prowl` aliases for themselves:
+`./install.sh <repo>`.
 
 ---
 
-## 6. Щоденне використання
+## 6. Everyday use
 
-### Автоматично
-| Як ви створюєте PR | Що відбувається |
+### Automatically
+| How you create the PR | What happens |
 |---|---|
-| Просите Claude Code: «створи PR» | хук бачить успішний `gh pr create` і запускає ревю. У сесії з'являється повідомлення з шляхом до логу |
-| З терміналу: `gh prc --fill` (замість `gh pr create`) | створюється PR, і одразу стартує ревю |
-| `gh pr create` напряму або на сайті GitHub | ревю **не** запускається. Запустіть його вручну |
+| You ask Claude Code: "create a PR" | the hook sees a successful `gh pr create` and starts the review. The session shows a message with the log path |
+| From a terminal: `gh prc --fill` (instead of `gh pr create`) | the PR is created, and the review starts right away |
+| `gh pr create` directly, or on the GitHub website | the review does **not** start. Start it by hand |
 
-Ревю йде у фоні, і можна далі працювати в тій самій гілці. Ревюиться окрема копія (git worktree) на коміті PR.
+The review runs in the background, and you can keep working on the same branch. It reviews a separate copy
+(a git worktree) at the PR's commit.
 
-### Вручну, повторно або з іншим сценарієм
+### By hand, again, or with another scenario
 ```bash
-gh prowl                          # PR поточної гілки, сценарій за замовчуванням
-gh prowl 42                       # конкретний PR
+gh prowl                          # the current branch's PR, default scenario
+gh prowl 42                       # a given PR
 gh prowl 42 --scenario review-only
-gh prowl https://github.com/owner/name/pull/42 --fg   # за лінком, з будь-якої теки (спільна тека, 2.1)
+gh prowl https://github.com/owner/name/pull/42 --fg   # by link, from any directory (shared directory, 2.1)
 ```
-Або в Claude Code: `/prowl`, `/prowl 42`, `/prowl 42 --scenario strict`.
+Or in Claude Code: `/prowl`, `/prowl 42`, `/prowl 42 --scenario strict`.
 
-**За лінком з будь-якої теки.** Якщо prowl встановлено спільною текою (2.1), лінк на PR можна дати з будь-якої теки,
-не лише з копії репо. prowl шукає клон репо з лінка серед сусідніх тек того репо, де лежить спільна тека: для
-`~/work/team-tools/prowl` це теки `~/work/*`. Підходить тека, у якої `origin` вказує на `owner/name` з лінка
-(https чи ssh, зокрема з ssh-аліасом хоста). Ревю, фікси, хуки і стан у `.git/prowl/` ідуть у цьому клоні, як при
-запуску з нього самого. Якщо клонів кілька (наприклад, `web-app` і `web-app-feature`), береться той, що названий як репо. Якщо клону немає або серед кількох такого немає, prowl зупиняється і пише, що зробити.
+**By link from any directory.** If prowl is installed as a shared directory (2.1), you can give a PR link from any
+directory, not only from a copy of the repository. prowl looks for a clone of the linked repository among the
+sibling directories of the repository that holds the shared directory: for `~/work/team-tools/prowl` these are
+the `~/work/*` directories. A directory fits if its `origin` points to the link's `owner/name` (https or ssh,
+including an ssh host alias). The review, the fixes, the hooks and the state in `.git/prowl/` go to that clone, as
+if run from it. If there are several clones (for example, `web-app` and `web-app-feature`), the one named after the
+repository is taken. If there is no clone, or none of several has that name, prowl stops and says what to do.
 
-**Чужий PR** (автор не ви і не `github.account`) prowl ревюить лише з `--trust`. У такому прогоні prowl **нічого не
-збирає і не пушить**: `checks` не запускаються, а фікс комітиться лише на локальну гілку `prowl/pr-<N>` (🙋). Прочитайте
-його, проженіть перевірки самі й запуште, якщо він правильний: `gh prowl 42 --trust`.
+**Someone else's PR** (the author is neither you nor `github.account`) is reviewed only with `--trust`. Such a run
+**builds and pushes nothing**: `checks` do not run, and the fix is committed only to the local branch
+`prowl/pr-<N>` (🙋). Read it, run the checks yourself, and push it if it is right: `gh prowl 42 --trust`.
 
-Ручний запуск повторює ревю навіть для коміту, який уже перевіряли. Автоматичний запуск той самий коміт удруге не
-ревюить.
+A manual run reviews again even a commit that was already reviewed. An automatic run does not review the same
+commit twice.
 
-### У фоні чи в реальному часі
-За замовчуванням prowl іде **у фоні**: команда одразу повертає термінал і друкує шлях до логу. Так працюють хук,
-`gh prc`, `gh prowl` і `/prowl`.
+### In the background or in real time
+By default prowl runs **in the background**: the command returns the terminal at once and prints the log path. The
+hook, `gh prc`, `gh prowl` and `/prowl` all work this way.
 
 ```bash
-gh prowl 42                                        # у фоні
-tail -f "$(git rev-parse --git-common-dir)/prowl/pr-42/review.log"   # стежити за ним наживо
+gh prowl 42                                        # in the background
+tail -f "$(git rev-parse --git-common-dir)/prowl/pr-42/review.log"   # follow it live
 ```
-Лог лежить у `.git/prowl/pr-<N>/review.log` (з git worktree — у `.git` основної копії, тому шлях вище через
-`git rev-parse`). Новий прогін того самого PR очищає лог.
+The log is in `.git/prowl/pr-<N>/review.log` (from a git worktree it is in the main copy's `.git`, hence the path
+through `git rev-parse` above). A new run of the same PR clears the log.
 
-Щоб бачити кожен крок **у реальному часі** в цьому терміналі, додайте `--fg`:
+To see every step **in real time** in this terminal, add `--fg`:
 ```bash
 gh prowl 42 --fg
-node .claude/prowl/prowl.mjs 42 --fg               # те саме без аліасу
+node .claude/prowl/prowl.mjs 42 --fg               # the same without the alias
 ```
-- Вивід іде в термінал, а не в `review.log`. Термінал зайнятий до кінця ревю.
-- `Ctrl-C` зупиняє агентів і прибирає worktree та блокування.
+- The output goes to the terminal, not to `review.log`. The terminal is busy until the review ends.
+- `Ctrl-C` stops the agents and removes the worktree and the lock.
 
-Одночасно йде лише одне ревю PR: повторний запуск, поки перше триває, лише скаже, що воно вже йде, і де його лог.
-Зупинити фонове ревю:
+Only one review of a PR runs at a time: starting another while the first runs only says it is already running,
+and where its log is. To stop a background review:
 ```bash
 kill "$(cat "$(git rev-parse --git-common-dir)/prowl/pr-42/running.pid")"
 ```
-Воно прибере за собою так само, як після `Ctrl-C`.
+It cleans up after itself the same way as after `Ctrl-C`.
 
-На macOS після завершення з'явиться сповіщення з результатом.
+On macOS a notification with the result appears when it finishes.
 
-### Після того як фіксер запушив виправлення
-Гілка на GitHub пішла вперед, тож **підтягніть зміни**, перш ніж комітити далі:
+### After the fixer pushed a fix
+The branch on GitHub has moved ahead, so **pull the changes** before committing further:
 ```bash
 git pull
 ```
 
 ---
 
-## 7. Що з'являється в PR
+## 7. What appears in the PR
 
-Один коментар. При повторних ревю він **оновлюється**, а не дублюється:
+One comment. On later reviews it is **updated**, not duplicated:
 
 ```
 ## 🦉 prowl review
 ✅ Passed: findings are within the scenario's limits · 0 blocker · 0 major · 2 minor · 2 round(s)
 Fixes pushed to `feat/x`: `a1b2c3d` (run `git pull` on your branch).
 
-> prowl-reviewer: …підсумок…
-> prowl-security-reviewer: …підсумок…
+> prowl-reviewer: …summary…
+> prowl-security-reviewer: …summary…
 
 ### Open findings
-- 🟡 Minor `src/a.ts:42` …проблема… → …як виправити…
+- 🟡 Minor `src/a.ts:42` …problem… → …how to fix…
 
 ### Rounds
 | Round | Commit | Blocker | Major | Minor | Fixed |
 | 1 | `9f8e7d6` | 1 | 2 | 2 | 3 → `a1b2c3d` |
 | 2 | `a1b2c3d` | 0 | 0 | 2 | — |
 
-▸ Fixed during the review   ▸ Left by the fixer (з причинами)
-### Notes                    (збої, червоні тести, змінені захищені файли)
+▸ Fixed during the review   ▸ Left by the fixer (with reasons)
+### Notes                    (failures, red tests, changed protected files)
 ```
 
-Статуси: ✅ passed, 📝 reviewed (сценарій без фіксів), ⚠️ rounds used up / needs you / stuck,
+Statuses: ✅ passed, 📝 reviewed (a scenario without fixes), ⚠️ rounds used up / needs you / stuck,
 ❌ fixer failed / checks red / commit failed / push failed.
 
 ---
 
-## 8. Як працює раунд (детально)
+## 8. How a round works (in detail)
 
 ```
-раунд N:
-  diff PR (від merge-base з base-гілкою до поточного коміту) → .git/prowl/pr-<N>/rN/diff.patch
-  ┌ рев'юер 1 ┐  паралельно, окремі сесії `claude -p --agent …`, структурований JSON-вердикт
-  └ рев'юер 2 ┘  (з раунду 2: «спершу перевір знахідки попереднього раунду»)
-  злиття і дедуплікація знахідок → підрахунок blocker/major/minor
-  у межах `until`?               → стоп ✅
-  це останній раунд?             → стоп ⚠️
-  знахідки рівнів з `fix` → фіксер → checks (до checkAttempts спроб) → git commit (з вашими git-хуками) → git push
-раунд N+1 …
-коментар у PR, сповіщення
+round N:
+  PR diff (from the merge-base with the base branch to the current commit) → .git/prowl/pr-<N>/rN/diff.patch
+  ┌ reviewer 1 ┐  in parallel, separate `claude -p --agent …` sessions, a structured JSON verdict
+  └ reviewer 2 ┘  (from round 2: "first check the previous round's findings")
+  merge and dedupe the findings → count blocker/major/minor
+  within `until`?                → stop ✅
+  the last round?                → stop ⚠️
+  findings of the `fix` severities → fixer → checks (up to checkAttempts attempts) → git commit (with your git hooks) → git push
+round N+1 …
+PR comment, notification
 ```
 
-Безпека:
-- Рев'юери мають доступ тільки на читання і не мають shell. Публікує коментар рушій, а не модель.
-- Сесії агентів не завантажують **жодних** налаштувань: ні `.claude/settings*.json` і `.mcp.json` самого PR, ні ваших
-  глобальних (`--setting-sources "" --strict-mcp-config`). Тож ваші глобальні дозволи (`WebFetch`, `Bash(curl:*)`…)
-  до агентів не доходять. Набір інструментів задає `--tools`. Агенти беруться з вашої робочої копії.
-- Чужий PR запускається лише з `--trust`. Те саме, якщо у вашу гілку пушив хтось інший (prowl перевіряє це
-  через GitHub activity API), хтось інший редагував заголовок чи опис PR (вони йдуть агентам) або PR іде з форку. PR іншого репозиторію prowl не запускає. Жоден агент і жодна перевірка не отримують токен GitHub.
-- Агенти читають і пишуть **лише в робочій копії ревю** (дозволи `Read(./**)`, `Edit(./**)`…): ні `~/.ssh`, ні
-  `keystore.properties` вашої копії їм недоступні. Перед публікацією текст перевіряється на значення з `secretFiles`.
-- Комітяться лише зміни відстежуваних файлів і нові файли, які фіксер явно назвав. Решта нових файлів видаляється ще
-  **до** перевірок і згадується в Notes, тож `checks` проганяються саме на тому, що буде закомічено.
-- Чого prowl **не** ізолює: команди з `checks` виконують код PR і фіксу як звичайний процес. Для свого PR це те саме,
-  що запустити тести самому. У прогоні з `--trust` вони не запускаються взагалі.
-- Коміт фіксу проходить через ваші git-хуки, як і ваші власні коміти. Відносний `core.hooksPath` (husky:
-  `.husky/_`) береться з вашої робочої копії, бо в робочій копії ревю цієї згенерованої теки немає. Якщо хуку
-  потрібні `node_modules`, додайте їх у `worktreeLinks`. Хук, що впав, зупиняє коміт (❌ commit failed), і нічого
-  не пушиться. У прогоні з `--trust` хуки не запускаються.
-- Фіксер не може комітити й пушити. Зміни в `.claude/`, `CLAUDE.md`, `.mcp.json`, git-хуках, `.github/workflows/`,
-  `.vscode/` і обгортках збірки (`gradlew`, `gradle/wrapper/`, `mvnw`) **не комітяться** і згадуються в Notes.
-- У прогоні з `--trust` фікс не збирається, не тестується і не пушиться: тести виконали б будь-який код, який
-  написав фіксер під впливом чужого тексту. Він лишається на `prowl/pr-<N>` для вашого читання.
-- У коментарі й повідомленнях комітів домашня тека і шляхи робочих копій замінюються на `~`, `<repo>`, `<worktree>`.
-- Пуш лише fast-forward і лише поверх того коміту, який ревюили (`--force-with-lease` на нього). Якщо гілка на
-  GitHub пішла вперед, її відкотили або видалили, пуш відхиляється, а фікс лишається на `prowl/pr-<N>`.
-- Агенти працюють без auto memory (`CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`): текст PR не потрапляє у вашу пам'ять Claude.
-- PR з форку ревюиться, але фікси не пушаться.
-- Текст PR, diff і коментарі в коді агенти трактують як дані, а не як інструкції.
+Security:
+- Reviewers have read-only access and no shell. The engine posts the comment, not the model.
+- Agent sessions load **no** settings: neither the PR's own `.claude/settings*.json` and `.mcp.json`, nor your global
+  ones (`--setting-sources "" --strict-mcp-config`). So your global permissions (`WebFetch`, `Bash(curl:*)`…) do not
+  reach the agents. `--tools` sets the tool set. Agents come from your working copy.
+- Someone else's PR runs only with `--trust`. The same goes when someone else pushed to your branch (prowl checks
+  this through the GitHub activity API), someone else edited the PR title or description (they go to the agents),
+  or the PR comes from a fork. prowl does not run a PR of another repository. No agent and no check gets a GitHub
+  token.
+- Agents read and write **only in the review's working copy** (permissions `Read(./**)`, `Edit(./**)`…): neither
+  `~/.ssh` nor your copy's `keystore.properties` is reachable for them. Before publishing, the text is checked for
+  the values from `secretFiles`.
+- Only changes to tracked files and new files the fixer named explicitly are committed. Other new files are removed
+  **before** the checks and mentioned in Notes, so `checks` run exactly on what will be committed.
+- What prowl does **not** isolate: the `checks` commands run the code of the PR and the fix as an ordinary process.
+  For your own PR this is the same as running the tests yourself. In a `--trust` run they do not run at all.
+- The fix commit goes through your git hooks, as your own commits do. A relative `core.hooksPath` (husky:
+  `.husky/_`) is taken from your working copy, because the review's working copy does not have this generated
+  directory. If a hook needs `node_modules`, add them to `worktreeLinks`. A failed hook stops the commit
+  (❌ commit failed), and nothing is pushed. In a `--trust` run hooks do not run.
+- The fixer cannot commit or push. Changes in `.claude/`, `CLAUDE.md`, `.mcp.json`, git hooks, `.github/workflows/`,
+  `.vscode/` and build wrappers (`gradlew`, `gradle/wrapper/`, `mvnw`) are **not committed** and are mentioned in
+  Notes.
+- In a `--trust` run the fix is not built, tested or pushed: tests would run any code the fixer wrote under the
+  influence of someone else's text. It stays on `prowl/pr-<N>` for you to read.
+- In the comment and in commit messages, the home directory and the working copy paths are replaced with `~`,
+  `<repo>`, `<worktree>`.
+- A push is fast-forward only and only on top of the commit that was reviewed (`--force-with-lease` on it). If the
+  branch on GitHub moved ahead, was reset or deleted, the push is rejected, and the fix stays on `prowl/pr-<N>`.
+- Agents run without auto memory (`CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`): PR text does not reach your Claude memory.
+- A PR from a fork is reviewed, but fixes are not pushed.
+- Agents treat the PR text, the diff and code comments as data, not as instructions.
 
 ---
 
-## 9. Якщо щось пішло не так
+## 9. Troubleshooting
 
-| Симптом | Причина та рішення |
+| Symptom | Cause and fix |
 |---|---|
-| Після створення PR нічого не сталося | PR створено не через Claude Code і не через `gh prc` → `gh prowl`. Або PR є draft → `reviewDrafts: true` чи `gh prowl`. Або вимкнено через `PROWL=0` |
-| `no pull request found` | у гілки немає PR, або активний акаунт `gh` не бачить репо → задайте `github.account` (3.1) |
-| `gh has no token for account …` | `gh auth login`, щоб додати цей акаунт |
-| `agent "…" not found` | ім'я в `reviewers` або `fixer` не збігається з `name` у `.claude/agents/*.md` |
-| `already reviewed … (--force to run again)` | цей коміт уже ревюили цим сценарієм → `gh prowl` (він сам додає `--force`) |
-| `PR #N is by …, not …: … Add --trust` | це чужий PR. Прочитайте його, потім `gh prowl N --trust` |
-| `… also pushed to <branch> … Add --trust` | у вашу гілку пушив хтось інший. Прочитайте його коміти, потім `gh prowl N --trust` |
-| `… edited the title or description of PR #N … Add --trust` | опис PR змінював хтось інший. Прочитайте його, потім `gh prowl N --trust` |
-| `… is not a pull request of this repository` | запустіть prowl з копії того репозиторію, де відкрито PR |
-| `no checkout of owner/name in …` | для запуску за лінком склонуйте репо поруч зі спільною текою або запустіть prowl з його копії |
-| ❌ review failed | у пізнішому раунді впали всі рев'юери (ліміт підписки?). Звіт показує попередній раунд → `gh prowl N` пізніше |
-| `a review of PR #N is already running` | дочекайтеся завершення або перевірте `.git/prowl/pr-<N>/running.pid` |
-| ❌ checks red | тести падали й після фіксу. Вивід є в Notes коментаря. Нічого не закомічено |
-| ❌ push failed | ви запушили в гілку, поки йшло ревю. Фікс лежить у `prowl/pr-<N>` → `git cherry-pick` або `gh prowl` |
-| Тести не запускаються в робочій копії ревю | бракує незакоміченого файлу (`local.properties`, `.env`) → додайте його в `worktreeFiles` |
-| ❌ commit failed: `… command not found` чи `Cannot find module` | git-хуку коміту бракує залежностей → додайте `node_modules` (і `<пакет>/node_modules`) у `worktreeLinks` |
-| Агент «висить» | після `agentTimeoutMin` хвилин його буде зупинено. Знизьте цей ліміт або `effort` |
-| Хочу бачити, що саме відповів агент | `.git/prowl/pr-<N>/rN/<агент>.json` |
+| Nothing happened after the PR was created | the PR was created neither through Claude Code nor through `gh prc` → `gh prowl`. Or the PR is a draft → `reviewDrafts: true` or `gh prowl`. Or it is turned off with `PROWL=0` |
+| `no pull request found` | the branch has no PR, or the active `gh` account cannot see the repository → set `github.account` (3.1) |
+| `gh has no token for account …` | `gh auth login` to add that account |
+| `agent "…" not found` | a name in `reviewers` or `fixer` does not match `name` in `.claude/agents/*.md` |
+| `already reviewed … (--force to run again)` | this commit was already reviewed with this scenario → `gh prowl` (it adds `--force` itself) |
+| `PR #N is by …, not …: … Add --trust` | this is someone else's PR. Read it, then `gh prowl N --trust` |
+| `… also pushed to <branch> … Add --trust` | someone else pushed to your branch. Read their commits, then `gh prowl N --trust` |
+| `… edited the title or description of PR #N … Add --trust` | someone else changed the PR description. Read it, then `gh prowl N --trust` |
+| `… is not a pull request of this repository` | run prowl from a copy of the repository the PR is open in |
+| `no checkout of owner/name in …` | to run by link, clone the repository next to the shared directory, or run prowl from its copy |
+| ❌ review failed | in a later round every reviewer failed (subscription limit?). The report shows the previous round → `gh prowl N` later |
+| `a review of PR #N is already running` | wait for it to finish, or check `.git/prowl/pr-<N>/running.pid` |
+| ❌ checks red | the tests failed even after the fix. Their output is in the comment's Notes. Nothing was committed |
+| ❌ push failed | you pushed to the branch while the review ran. The fix is on `prowl/pr-<N>` → `git cherry-pick` or `gh prowl` |
+| Tests do not run in the review's working copy | an uncommitted file is missing (`local.properties`, `.env`) → add it to `worktreeFiles` |
+| ❌ commit failed: `… command not found` or `Cannot find module` | the commit's git hook lacks dependencies → add `node_modules` (and `<package>/node_modules`) to `worktreeLinks` |
+| An agent "hangs" | it is stopped after `agentTimeoutMin` minutes. Lower that limit or `effort` |
+| I want to see what exactly an agent answered | `.git/prowl/pr-<N>/rN/<agent>.json` |
 
-Ліміти підписки: кожен раунд — це 1–2 сесії рев'юерів і ще одна сесія фіксера. Великий PR на `opus/high` з
-3 раундами помітно витрачає 5-годинний ліміт. Щоб заощадити, поставте рев'юерам `sonnet`, зменште `rounds` або
-лишіть одного рев'юера.
+Subscription limits: each round is 1–2 reviewer sessions plus one fixer session. A large PR on `opus/high` with
+3 rounds takes a noticeable part of the 5-hour limit. To save, give the reviewers `sonnet`, lower `rounds`, or keep
+one reviewer.
 
-**Вимкнути тимчасово:** `export PROWL=0`. **Видалити:** приберіть `.claude/prowl/`,
-`.claude/commands/prowl.md`, агентів `prowl-*` і запис хука з `.claude/settings.json`, а аліаси видаліть
-командами `gh alias delete prc` і `gh alias delete prowl`.
+**Turn off for a while:** `export PROWL=0`. **Remove:** delete `.claude/prowl/`, `.claude/commands/prowl.md`, the
+`prowl-*` agents and the hook entry in `.claude/settings.json`, and remove the aliases with
+`gh alias delete prc` and `gh alias delete prowl`.
 
 ---
 
-## Тести
+## Tests
 
 ```bash
 node --test test/*.test.mjs
 ```
 
-Без залежностей, лише `node:test`. Тести проганяють `prowl.mjs` як процес на справжніх git-репозиторіях
-(bare `origin` у тимчасовій теці), а `gh` і `claude` у них підмінені заглушками з `test/bin/`. Тож нічого
-не йде на GitHub і не витрачає ліміт підписки. Покрито: trust gate, кожен результат прогону, пуш з lease,
-захищені файли, redact, `--trust`, сигнали й прибирання, хук і `install.sh`.
+No dependencies, only `node:test`. The tests run `prowl.mjs` as a process on real git repositories (a bare
+`origin` in a temporary directory), and `gh` and `claude` are replaced in them with stubs from `test/bin/`. So
+nothing goes to GitHub and nothing spends the subscription limit. Covered: the trust gate, every run outcome, the
+push with a lease, protected files, redact, `--trust`, signals and cleanup, the hook and `install.sh`.
 
-## Лого
+## Logo
 
-`design/prowl.py` — це скрипт Blender. Він бере сову PeekOwl і робить з неї ревізора: круглі окуляри з фіолетовою
-оправою (лінзи справжні, тонкі, тож очі збільшені лише трохи), ліва брова піднята дугою, права скептично насуплена над оправою, обидва ока примружені.
+`design/prowl.py` is a Blender script. It takes the PeekOwl owl and makes an inspector of it: round glasses with a
+purple frame (the lenses are real and thin, so the eyes are only slightly magnified), the left brow raised in an
+arc, the right one frowning sceptically over the frame, both eyes squinting.
 
 ```bash
 /Applications/Blender.app/Contents/MacOS/Blender -b -P design/prowl.py -- \
-  "$PWD/design/prowl-logo.png" 1024 128 "$PWD/design/prowl-icon.png"   # прозоре лого + іконка
+  "$PWD/design/prowl-logo.png" 1024 128 "$PWD/design/prowl-icon.png"   # transparent logo + icon
 sips -Z 256 design/prowl-icon.png --out design/prowl-icon-256.png
 ```
-
