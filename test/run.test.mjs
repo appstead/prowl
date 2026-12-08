@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { project, git, write, finding, verdict, fixed, until, alive } from './helpers.mjs';
+import { project, git, write, finding, verdict, fixed, until, alive, ROOT } from './helpers.mjs';
 import { OUTCOME, MARKER } from '../template/.claude/prowl/prowl.mjs';
 
 const FG = ['7', '--fg'];
@@ -934,5 +934,35 @@ describe('colours: for a person at a terminal, never in review.log', () => {
     ok(res);
     assert.ok(!res.stderr.includes('\x1b['), 'no escape codes');
     assert.match(res.stderr, /rev-a: done in \d+s, \$0\.01, limits 5h 37% · 7d 86%/);
+  });
+});
+
+describe('the notification at the end says which PR, and with terminal-notifier a click opens it', { skip: process.platform !== 'darwin' }, () => {
+  const notified = (p) => (fs.existsSync(path.join(p.fake, 'notify.jsonl')) ? fs.readFileSync(path.join(p.fake, 'notify.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
+
+  it('uses terminal-notifier when it is installed: repository, PR, title, outcome, and the PR to open', (t) => {
+    const p = project(t);
+    p.script({ 'rev-a': [verdict([])] });
+
+    ok(p.run(FG, { PATH: `${path.join(ROOT, 'test', 'bin-notifier')}${path.delimiter}${p.env().PATH}` }));
+
+    const [n] = notified(p);
+    assert.equal(n.bin, 'terminal-notifier');
+    const arg = (name) => n.args[n.args.indexOf(name) + 1];
+    assert.equal(arg('-title'), 'prowl · r #7');
+    assert.equal(arg('-subtitle'), 'Add two');
+    assert.equal(arg('-message'), '✅ passed: 0 blocker, 0 major, 0 minor');
+    assert.equal(arg('-open'), 'https://github.com/o/r/pull/7');
+  });
+
+  it('falls back to osascript, with the same text', (t) => {
+    const p = project(t);
+    p.script({ 'rev-a': [verdict([])] });
+
+    ok(p.run(FG));
+
+    const [n] = notified(p);
+    assert.equal(n.bin, 'osascript');
+    assert.equal(n.args[1], 'display notification "✅ passed: 0 blocker, 0 major, 0 minor" with title "prowl · r #7" subtitle "Add two"');
   });
 });

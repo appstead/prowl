@@ -322,7 +322,10 @@ kill "$(cat "$(git rev-parse --git-common-dir)/prowl/pr-42/running.pid")"
 ```
 It cleans up after itself the same way as after `Ctrl-C`.
 
-On macOS a notification with the result appears when it finishes.
+On macOS a notification with the result appears when it finishes: `prowl · <repo> #<N>`, the PR title, the outcome
+and the counts. With [terminal-notifier](https://github.com/julienXX/terminal-notifier) installed
+(`brew install terminal-notifier`) a click on it opens the PR. Without it the notification comes from `osascript`,
+which macOS shows as Script Editor's: a click opens an empty Script Editor window, so just close the notification.
 
 ### After the fixer pushed a fix
 The branch on GitHub has moved ahead, so **pull the changes** before committing further:
