@@ -121,7 +121,7 @@ Every `gh` call of the review then goes through that account, and the global `gh
 
 | Field | Default | Meaning |
 |---|---|---|
-| `language` | `"Ukrainian"` | language of the findings and the comment |
+| `language` | `"English"` | language of the findings and the comment |
 | `attribution` | `true` | `false` removes the mention of Claude Code and the cost from the comment (for repositories where PR text may not name an AI assistant) |
 | `defaultScenario` | `"review-fix"` | the scenario that runs automatically |
 | `reviewDrafts` | `false` | whether draft PRs are reviewed automatically |
