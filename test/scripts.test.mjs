@@ -63,7 +63,7 @@ describe('install.sh', () => {
     fs.writeFileSync(state, '{}');
     const install = (...args) => {
       const r = spawnSync(path.join(ROOT, 'install.sh'), args, { encoding: 'utf8', env: { ...process.env, PATH: `${BIN}${path.delimiter}${process.env.PATH}`, FAKE_GH: state } });
-      return { code: r.status, out: r.stdout + r.stderr };
+      return { code: r.status, out: r.stdout + r.stderr, err: r.stderr };
     };
     const settings = () => JSON.parse(fs.readFileSync(path.join(repo, '.claude/settings.json'), 'utf8'));
     const ghCalls = () => readJsonl(path.join(fake, 'gh-calls.jsonl')).map((c) => c.args);
@@ -107,6 +107,17 @@ describe('install.sh', () => {
     assert.equal(fs.readFileSync(path.join(repo, '.claude/prowl/config.json'), 'utf8'), '{"mine": true}\n');
     assert.equal(fs.readFileSync(path.join(repo, '.claude/agents/prowl-reviewer.md'), 'utf8'), 'my reviewer\n');
     assert.ok(same(repo, 'prowl/prowl.mjs'));
+    assert.equal(prowlHooks(settings()).length, 1);
+  });
+
+  it('says why it could not write the Claudestrator library and what to do, and installs the rest', (t) => {
+    const { repo, install, settings } = setup(t);
+    install(repo, '--no-gh-alias');
+    write(path.join(repo, '.claude/prowl/config.json'), '{"mine": true}\n');
+    const r = install(repo, '--no-gh-alias');
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.err, /prowl cannot run: could not write the Claudestrator library \.claude\/prowl\.yaml: .*no scenario/);
+    assert.match(r.err, /fix \.claude\/prowl\/config\.json, then run: node \.claude\/prowl\/prowl\.mjs --library/);
     assert.equal(prowlHooks(settings()).length, 1);
   });
 
@@ -190,7 +201,7 @@ describe('install.sh --shared and setup.sh', () => {
     const env = { ...process.env, PATH: `${BIN}${path.delimiter}${process.env.PATH}`, FAKE_GH: state, HOME: home, CLAUDE_CONFIG_DIR: path.join(home, '.claude') };
     const exec = (file, args) => {
       const r = spawnSync(file, args, { encoding: 'utf8', env });
-      return { code: r.status, out: r.stdout + r.stderr };
+      return { code: r.status, out: r.stdout + r.stderr, err: r.stderr };
     };
     const dir = path.join(tmpDir(t), 'prowl');
     const settings = () => JSON.parse(fs.readFileSync(path.join(home, '.claude/settings.json'), 'utf8'));
@@ -227,6 +238,18 @@ describe('install.sh --shared and setup.sh', () => {
     assert.equal(fs.readFileSync(path.join(dir, 'config.json'), 'utf8'), '{"mine": true}\n');
     assert.equal(fs.readFileSync(path.join(dir, 'agents/prowl-reviewer.md'), 'utf8'), 'my reviewer\n');
     assert.equal(fs.readFileSync(path.join(dir, 'prowl.mjs'), 'utf8'), fs.readFileSync(path.join(TEMPLATE, 'prowl/prowl.mjs'), 'utf8'));
+  });
+
+  it('says why it could not write the Claudestrator library and what to do', (t) => {
+    const { dir, install } = setup(t);
+    install('--shared', dir);
+    write(path.join(dir, 'config.json'), '{"mine": true}\n');
+
+    const r = install('--shared', dir);
+
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.err, /prowl cannot run: could not write the Claudestrator library library\.yaml: .*no scenario/);
+    assert.ok(r.err.includes(`fix ${dir}/config.json, then run: node ${dir}/prowl.mjs --library`), r.err);
   });
 
   it('setup.sh adds one user hook, keeps your other settings and replaces a prowl hook of an old place', (t) => {
