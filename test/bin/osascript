@@ -1,0 +1,3 @@
+#!/bin/sh
+# A silent stand-in for osascript: tests show no notifications.
+exit 0

@@ -1,0 +1,168 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { describe, it } from 'node:test';
+import { tmpDir, TEMPLATE } from './helpers.mjs';
+import { parseArgs, loadConfig, isProtected, counts, withinUntil, near, dedupe, SCENARIO_DEFAULTS, OUTCOME } from '../template/.claude/prowl/prowl.mjs';
+
+describe('parseArgs', () => {
+  it('reads the PR, every flag and both --scenario forms', () => {
+    assert.deepEqual(parseArgs(['12', '--dry-run', '--force', '--trust', '--fg', '--scenario', 'quick']), { pr: '12', scenario: 'quick', dry: true, force: true, fg: true, trust: true });
+    assert.equal(parseArgs(['--scenario=deep']).scenario, 'deep');
+    assert.equal(parseArgs(['--foreground']).fg, true);
+  });
+
+  it('takes a PR URL as the PR', () => {
+    assert.equal(parseArgs(['https://github.com/o/r/pull/3']).pr, 'https://github.com/o/r/pull/3');
+  });
+
+  it('defaults to nothing set: the PR of the current branch, a detached, normal run', () => {
+    assert.deepEqual(parseArgs([]), { pr: '', scenario: '', dry: false, force: false, fg: false, trust: false });
+  });
+
+  it('refuses an unknown option rather than ignoring it', () => {
+    assert.throws(() => parseArgs(['--dryrun']), /unknown option --dryrun/);
+  });
+});
+
+describe('loadConfig', () => {
+  const withConfig = (t, cfg, files = {}) => {
+    const dir = tmpDir(t);
+    fs.writeFileSync(path.join(dir, 'config.json'), typeof cfg === 'string' ? cfg : JSON.stringify(cfg));
+    for (const [f, text] of Object.entries(files)) fs.writeFileSync(path.join(dir, f), text);
+    return dir;
+  };
+
+  it('fills a scenario from the defaults and reads its instructions', (t) => {
+    const dir = withConfig(t, { scenarios: { a: { rounds: 2 } } }, { 'scenario.md': '  Be strict.\n' });
+    const { sc } = loadConfig('', dir);
+    assert.equal(sc.name, 'a');
+    assert.equal(sc.rounds, 2);
+    assert.deepEqual(sc.reviewers, SCENARIO_DEFAULTS.reviewers);
+    assert.deepEqual(sc.until, { blocker: 0, major: 0 });
+    assert.equal(sc.parallel, true);
+    assert.equal(sc.instructionsText, 'Be strict.');
+  });
+
+  it('picks defaultScenario, and a named scenario over it', (t) => {
+    const dir = withConfig(t, { defaultScenario: 'b', scenarios: { a: {}, b: {} } });
+    assert.equal(loadConfig('', dir).sc.name, 'b');
+    assert.equal(loadConfig('a', dir).sc.name, 'a');
+  });
+
+  it('runs without instructions when the scenario file is missing', (t) => {
+    const dir = withConfig(t, { scenarios: { a: { instructions: 'none.md' } } });
+    assert.equal(loadConfig('', dir).sc.instructionsText, '');
+  });
+
+  it('names the scenarios it has when the asked one is missing', (t) => {
+    const dir = withConfig(t, { scenarios: { a: {}, b: {} } });
+    assert.throws(() => loadConfig('c', dir), /no scenario "c" in config.json \(have: a, b\)/);
+  });
+
+  it('stops on a config that is not JSON', (t) => {
+    const dir = withConfig(t, '{ "scenarios": ');
+    assert.throws(() => loadConfig('', dir), /cannot read .*config.json/);
+  });
+
+  for (const [what, sc, msg] of [
+    ['no reviewer', { reviewers: [] }, /give at least one reviewer/],
+    ['reviewers that are not a list', { reviewers: 'prowl-reviewer' }, /give at least one reviewer/],
+    ['zero rounds', { rounds: 0 }, /rounds must be 1 or more/],
+    ['fractional rounds', { rounds: 1.5 }, /rounds must be 1 or more/],
+    ['parallel as a string', { parallel: 'yes' }, /parallel must be true or false/],
+    ['an unknown severity to fix', { fix: ['critical'] }, /unknown severity "critical"/],
+    ['an unknown severity in until', { until: { blocker: 0, nit: 0 } }, /unknown severity "nit"/],
+  ]) {
+    it(`refuses ${what} instead of running with a default`, (t) => {
+      const dir = withConfig(t, { scenarios: { a: sc } });
+      assert.throws(() => loadConfig('a', dir), msg);
+    });
+  }
+
+  it('accepts the shipped template config', () => {
+    for (const name of Object.keys(JSON.parse(fs.readFileSync(path.join(TEMPLATE, 'prowl', 'config.json'), 'utf8')).scenarios)) {
+      assert.doesNotThrow(() => loadConfig(name, path.join(TEMPLATE, 'prowl')));
+    }
+  });
+
+  it('gives every agent the template names an agent file', () => {
+    const cfg = JSON.parse(fs.readFileSync(path.join(TEMPLATE, 'prowl', 'config.json'), 'utf8'));
+    const named = new Set([...Object.keys(cfg.agents), ...Object.values(cfg.scenarios).flatMap((s) => [...(s.reviewers ?? []), s.fixer].filter(Boolean))]);
+    for (const a of named) assert.ok(fs.existsSync(path.join(TEMPLATE, 'agents', `${a}.md`)), `${a}.md is missing`);
+  });
+});
+
+describe('isProtected', () => {
+  it('protects what the next Claude session loads or the checks run', () => {
+    for (const p of ['.claude/settings.json', '.claude', '.mcp.json', '.husky/pre-commit', '.githooks/pre-push', '.github/workflows/ci.yml',
+      '.vscode/tasks.json', 'gradlew', 'gradlew.bat', 'gradle/wrapper/gradle-wrapper.jar', 'mvnw', 'mvnw.cmd', '.mvn/wrapper/x.jar', 'CLAUDE.md', 'app/CLAUDE.md']) {
+      assert.equal(isProtected(p), true, p);
+    }
+  });
+
+  it('leaves look-alike paths to the fixer', () => {
+    for (const p of ['src/app.js', '.claudex/x', '.github/CODEOWNERS', 'gradle/libs.versions.toml', 'docs/CLAUDE.md.bak', 'my.vscode/x', 'gradlewrapper', 'mvnw.sh', '.mcp.json.bak']) {
+      assert.equal(isProtected(p), false, p);
+    }
+  });
+});
+
+describe('findings arithmetic', () => {
+  it('counts findings by severity', () => {
+    assert.deepEqual(counts([{ severity: 'major' }, { severity: 'minor' }, { severity: 'minor' }]), { blocker: 0, major: 1, minor: 2 });
+  });
+
+  it('is within until up to and including each limit', () => {
+    assert.equal(withinUntil({ blocker: 0, major: 1, minor: 9 }, { blocker: 0, major: 1 }), true);
+    assert.equal(withinUntil({ blocker: 0, major: 2, minor: 0 }, { blocker: 0, major: 1 }), false);
+  });
+
+  it('ignores a severity that until leaves out or sets to null', () => {
+    assert.equal(withinUntil({ blocker: 3, major: 0, minor: 0 }, { blocker: null, major: 0 }), true);
+    assert.equal(withinUntil({ blocker: 3, major: 3, minor: 3 }, {}), true);
+  });
+
+  it('takes findings up to three lines apart in one file as the same place', () => {
+    assert.equal(near({ file: 'a.js', line: 10 }, { file: 'a.js', line: 13 }), true);
+    assert.equal(near({ file: 'a.js', line: 10 }, { file: 'a.js', line: 14 }), false);
+    assert.equal(near({ file: 'a.js', line: 10 }, { file: 'b.js', line: 10 }), false);
+    assert.equal(near({ file: 'a.js' }, { file: 'a.js' }), false);
+  });
+});
+
+describe('dedupe', () => {
+  const f = (agent, severity, line, problem = `${agent} ${severity}`) => ({ agents: [agent], severity, file: 'a.js', line, problem });
+
+  it('merges two reviewers at one place into the more severe finding with both names', () => {
+    const out = dedupe([f('a', 'minor', 10, 'style'), f('b', 'blocker', 11, 'crash')]);
+    assert.equal(out.length, 1);
+    assert.deepEqual(out[0].agents, ['a', 'b']);
+    assert.equal(out[0].severity, 'blocker');
+    assert.equal(out[0].problem, 'crash');
+  });
+
+  it('keeps the first text when the second finding is less severe', () => {
+    const out = dedupe([f('a', 'major', 10, 'real bug'), f('b', 'minor', 10, 'nit')]);
+    assert.equal(out[0].problem, 'real bug');
+    assert.equal(out[0].severity, 'major');
+  });
+
+  it("keeps one reviewer's own findings apart, however close", () => {
+    assert.equal(dedupe([f('a', 'major', 10), f('a', 'major', 11)]).length, 2);
+  });
+
+  it('keeps findings in different places apart', () => {
+    assert.equal(dedupe([f('a', 'major', 10), f('b', 'major', 30)]).length, 2);
+  });
+});
+
+describe('outcomes', () => {
+  it('describes every outcome the run can end with', () => {
+    const source = fs.readFileSync(path.join(TEMPLATE, 'prowl', 'prowl.mjs'), 'utf8');
+    const set = [...source.matchAll(/(?:outcome = |stop: )'([a-z-]+)'/g)].map((m) => m[1]);
+    assert.ok(set.length > 5);
+    for (const o of set) assert.ok(OUTCOME[o], `no OUTCOME entry for ${o}`);
+    for (const o of Object.values(OUTCOME)) assert.ok(o.icon && o.text && o.short);
+  });
+});

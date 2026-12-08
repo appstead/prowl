@@ -1,0 +1,45 @@
+#!/usr/bin/env node
+// A stand-in for gh: answers from the JSON state file in FAKE_GH and records every call next to it.
+const fs = require('node:fs');
+const path = require('node:path');
+
+const args = process.argv.slice(2);
+const file = process.env.FAKE_GH;
+const state = file && fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
+const dir = file ? path.dirname(file) : null;
+const record = (extra = {}) => dir && fs.appendFileSync(path.join(dir, 'gh-calls.jsonl'), JSON.stringify({ args, token: process.env.GH_TOKEN ?? null, ...extra }) + '\n');
+const out = (s) => process.stdout.write(s.endsWith('\n') || !s ? s : `${s}\n`);
+const fail = (msg) => {
+  process.stderr.write(`${msg}\n`);
+  process.exit(1);
+};
+const bodyOf = (a) => {
+  const i = a.indexOf('--body-file');
+  if (i >= 0) return fs.readFileSync(a[i + 1], 'utf8');
+  const f = a.find((x) => x.startsWith('body=@'));
+  return f ? fs.readFileSync(f.slice(6), 'utf8') : null;
+};
+
+record();
+const [a0, a1] = args;
+if (a0 === 'auth' && a1 === 'token') {
+  const user = args[args.indexOf('-u') + 1];
+  const t = state.tokens?.[user];
+  t ? out(t) : fail(`no oauth token found for ${user}`);
+} else if (a0 === 'pr' && a1 === 'view') {
+  state.pr ? out(JSON.stringify(state.pr)) : fail('no pull requests found');
+} else if (a0 === 'repo' && a1 === 'view') {
+  out(state.repoUrl ?? '');
+} else if (a0 === 'pr' && a1 === 'comment') {
+  fs.appendFileSync(path.join(dir, 'posted.jsonl'), JSON.stringify({ kind: 'new', body: bodyOf(args) }) + '\n');
+} else if (a0 === 'alias') {
+  if (a1 === 'list') out(state.aliasList ?? '');
+} else if (a0 === 'api') {
+  const target = args.find((x, i) => i > 0 && !x.startsWith('-') && args[i - 1] !== '--jq' && args[i - 1] !== '-X' && args[i - 1] !== '-f' && args[i - 1] !== '-F');
+  if (target === 'user') out(state.login ?? 'me');
+  else if (target === 'graphql') state.editorsFail ? fail('GraphQL: forbidden') : out((state.editors ?? []).join('\n'));
+  else if (target.includes('/activity')) state.activityFail ? fail('HTTP 404: Not Found') : out((state.pushers ?? [state.login ?? 'me']).join('\n'));
+  else if (args.includes('PATCH')) fs.appendFileSync(path.join(dir, 'posted.jsonl'), JSON.stringify({ kind: 'patch', target, body: bodyOf(args) }) + '\n');
+  else if (target.endsWith('/comments')) out((state.commentIds ?? []).join('\n'));
+  else fail(`fake gh: unknown api ${target}`);
+} else fail(`fake gh: unknown command ${args.join(' ')}`);

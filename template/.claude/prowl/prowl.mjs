@@ -136,8 +136,8 @@ function parseArgs(argv) {
   return a;
 }
 
-function loadConfig(name) {
-  const file = path.join(HERE, 'config.json');
+function loadConfig(name, dir = HERE) {
+  const file = path.join(dir, 'config.json');
   let cfg;
   try {
     cfg = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -152,7 +152,7 @@ function loadConfig(name) {
   if (!Number.isInteger(sc.rounds) || sc.rounds < 1) die(`scenario ${scenarioName}: rounds must be 1 or more`);
   if (typeof sc.parallel !== 'boolean') die(`scenario ${scenarioName}: parallel must be true or false`);
   for (const s of [...sc.fix, ...Object.keys(sc.until ?? {})]) if (!SEVERITIES.includes(s)) die(`scenario ${scenarioName}: unknown severity "${s}"`);
-  const instr = path.resolve(HERE, sc.instructions);
+  const instr = path.resolve(dir, sc.instructions);
   sc.instructionsText = fs.existsSync(instr) ? fs.readFileSync(instr, 'utf8').trim() : '';
   return { cfg, sc };
 }
@@ -917,8 +917,20 @@ function dedupe(findings) {
   return out;
 }
 
-main().catch((e) => {
-  log(`ERROR: ${e instanceof Stop ? e.message : e.stack}`);
-  notify('prowl failed', e.message);
-  process.exit(1);
-});
+export { Stop, parseArgs, loadConfig, Review, isProtected, counts, withinUntil, near, dedupe, OUTCOME, SCENARIO_DEFAULTS, PROTECTED, MARKER };
+
+// Run only as a script: the tests import this file.
+const isMain = (() => {
+  try {
+    return fs.realpathSync(process.argv[1]) === SELF;
+  } catch {
+    return false;
+  }
+})();
+if (isMain) {
+  main().catch((e) => {
+    log(`ERROR: ${e instanceof Stop ? e.message : e.stack}`);
+    notify('prowl failed', e.message);
+    process.exit(1);
+  });
+}

@@ -1,0 +1,180 @@
+// The two shell scripts: the PostToolUse hook that starts prowl, and install.sh.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { describe, it } from 'node:test';
+import { tmpDir, git, write, scratchRepo, ROOT, TEMPLATE, BIN } from './helpers.mjs';
+
+const readJsonl = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+
+describe('pr-create-hook.sh', () => {
+  // The hook next to a stand-in prowl.mjs that says how it was started.
+  function setup(t, stubExit = 0) {
+    const dir = tmpDir(t);
+    const hookFile = path.join(dir, '.claude/prowl/pr-create-hook.sh');
+    write(hookFile, fs.readFileSync(path.join(TEMPLATE, 'prowl/pr-create-hook.sh'), 'utf8'));
+    fs.chmodSync(hookFile, 0o755);
+    write(path.join(dir, '.claude/prowl/prowl.mjs'), `process.stdout.write('prowl ' + process.argv.slice(2).join(' ') + ' in ' + process.cwd()); process.exit(${stubExit});\n`);
+    const cwd = path.join(dir, 'project');
+    fs.mkdirSync(cwd);
+    const hook = (input) => {
+      const r = spawnSync(hookFile, [], { input: typeof input === 'string' ? input : JSON.stringify({ cwd, ...input }), encoding: 'utf8' });
+      return { code: r.status, out: r.stdout, message: r.stdout ? JSON.parse(r.stdout).systemMessage : null };
+    };
+    return { hook, cwd };
+  }
+  const created = (response) => ({ tool_input: { command: 'gh pr create --fill --base main' }, tool_response: response });
+
+  it('starts prowl for the PR that gh pr create printed, in the session directory', (t) => {
+    const { hook, cwd } = setup(t);
+    const r = hook(created({ stdout: 'Creating pull request\nhttps://github.com/o/r/pull/12\n' }));
+    assert.equal(r.code, 0);
+    assert.equal(r.message, `prowl https://github.com/o/r/pull/12 in ${cwd}`);
+  });
+
+  it('reads the URL from any shape of the tool response, and takes the last one', (t) => {
+    const { hook } = setup(t);
+    assert.match(hook(created('https://github.com/o/r/pull/3')).message, /pull\/3 in/);
+    assert.match(hook(created({ output: 'see https://github.com/o/r/pull/1 and https://github.com/o/r/pull/4' })).message, /pull\/4 in/);
+    assert.match(hook({ tool_input: { command: 'gh   pr  create' }, tool_response: { stdout: 'https://github.com/o/r/pull/5' } }).message, /pull\/5 in/);
+  });
+
+  it('stays silent for other commands, for a failed create and for input it cannot read', (t) => {
+    const { hook } = setup(t);
+    for (const input of [{ tool_input: { command: 'gh pr list' }, tool_response: { stdout: 'https://github.com/o/r/pull/1' } }, created({ stdout: 'a pull request already exists' }), 'not json']) {
+      assert.deepEqual(hook(input), { code: 0, out: '', message: null });
+    }
+  });
+
+  it('never fails the session: a prowl that did not start is reported, with exit 0', (t) => {
+    const { hook } = setup(t, 1);
+    const r = hook(created({ stdout: 'https://github.com/o/r/pull/12' }));
+    assert.equal(r.code, 0);
+    assert.match(r.message, /^prowl did not start: prowl https:\/\/github.com\/o\/r\/pull\/12/);
+  });
+});
+
+describe('install.sh', () => {
+  function setup(t) {
+    const repo = scratchRepo(t);
+    const fake = tmpDir(t);
+    const state = path.join(fake, 'gh.json');
+    fs.writeFileSync(state, '{}');
+    const install = (...args) => {
+      const r = spawnSync(path.join(ROOT, 'install.sh'), args, { encoding: 'utf8', env: { ...process.env, PATH: `${BIN}${path.delimiter}${process.env.PATH}`, FAKE_GH: state } });
+      return { code: r.status, out: r.stdout + r.stderr };
+    };
+    const settings = () => JSON.parse(fs.readFileSync(path.join(repo, '.claude/settings.json'), 'utf8'));
+    const ghCalls = () => readJsonl(path.join(fake, 'gh-calls.jsonl')).map((c) => c.args);
+    return { repo, state, install, settings, ghCalls };
+  }
+  const HOOK = '"$CLAUDE_PROJECT_DIR"/.claude/prowl/pr-create-hook.sh';
+  const prowlHooks = (s) => (s.hooks?.PostToolUse ?? []).flatMap((g) => g.hooks).filter((h) => h.command === HOOK);
+  const same = (repo, rel, templateRel = rel) => fs.readFileSync(path.join(repo, '.claude', rel), 'utf8') === fs.readFileSync(path.join(TEMPLATE, templateRel), 'utf8');
+
+  it('installs the engine, hook, config, command and agents into a repository', (t) => {
+    const { repo, install, settings, ghCalls } = setup(t);
+    const r = install(repo, '--no-gh-alias');
+    assert.equal(r.code, 0, r.out);
+    for (const f of ['prowl/prowl.mjs', 'prowl/pr-create-hook.sh', 'prowl/config.json', 'prowl/scenario.md', 'commands/prowl.md', ...fs.readdirSync(path.join(TEMPLATE, 'agents')).map((a) => `agents/${a}`)]) {
+      assert.ok(same(repo, f), f);
+    }
+    for (const f of ['prowl/prowl.mjs', 'prowl/pr-create-hook.sh']) assert.ok(fs.statSync(path.join(repo, '.claude', f)).mode & 0o100, `${f} is executable`);
+    const s = settings();
+    assert.deepEqual(s.hooks.PostToolUse, [{ matcher: 'Bash', hooks: [{ type: 'command', command: HOOK, timeout: 30 }] }]);
+    assert.deepEqual(ghCalls(), [], 'no gh aliases with --no-gh-alias');
+  });
+
+  it('installs at the top of the repository when given a subdirectory', (t) => {
+    const { repo, install } = setup(t);
+    fs.mkdirSync(path.join(repo, 'src/deep'), { recursive: true });
+    assert.equal(install(path.join(repo, 'src/deep'), '--no-gh-alias').code, 0);
+    assert.ok(fs.existsSync(path.join(repo, '.claude/prowl/prowl.mjs')));
+  });
+
+  it('on update replaces the engine but keeps your config and agents, and adds the hook once', (t) => {
+    const { repo, install, settings } = setup(t);
+    install(repo, '--no-gh-alias');
+    write(path.join(repo, '.claude/prowl/config.json'), '{"mine": true}\n');
+    write(path.join(repo, '.claude/agents/prowl-reviewer.md'), 'my reviewer\n');
+    write(path.join(repo, '.claude/prowl/prowl.mjs'), 'old engine\n');
+    const r = install(repo, '--no-gh-alias');
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /kept {3}\.claude\/prowl\/config\.json \(yours\)/);
+    assert.equal(fs.readFileSync(path.join(repo, '.claude/prowl/config.json'), 'utf8'), '{"mine": true}\n');
+    assert.equal(fs.readFileSync(path.join(repo, '.claude/agents/prowl-reviewer.md'), 'utf8'), 'my reviewer\n');
+    assert.ok(same(repo, 'prowl/prowl.mjs'));
+    assert.equal(prowlHooks(settings()).length, 1);
+  });
+
+  it('overwrites your config and agents only when forced', (t) => {
+    const { repo, install } = setup(t);
+    install(repo, '--no-gh-alias');
+    write(path.join(repo, '.claude/prowl/config.json'), '{"mine": true}\n');
+    write(path.join(repo, '.claude/agents/prowl-reviewer.md'), 'my reviewer\n');
+    assert.equal(install(repo, '--no-gh-alias', '--force-config', '--force-agents').code, 0);
+    assert.ok(same(repo, 'prowl/config.json'));
+    assert.ok(same(repo, 'agents/prowl-reviewer.md'));
+  });
+
+  it("keeps the repository's own settings and hooks, and drops the hook of the old pr-review", (t) => {
+    const { repo, install, settings } = setup(t);
+    const old = '"$CLAUDE_PROJECT_DIR"/.claude/pr-review/hook.sh';
+    write(path.join(repo, '.claude/settings.json'), JSON.stringify({
+      permissions: { allow: ['Bash(npm test:*)'] },
+      hooks: {
+        PreToolUse: [{ matcher: 'Edit', hooks: [{ type: 'command', command: 'lint.sh' }] }],
+        PostToolUse: [
+          { matcher: 'Bash', hooks: [{ type: 'command', command: old }] },
+          { matcher: 'Bash', hooks: [{ type: 'command', command: old }, { type: 'command', command: 'audit.sh' }] },
+        ],
+      },
+    }));
+    write(path.join(repo, '.claude/pr-review/hook.sh'), 'old\n');
+    write(path.join(repo, '.claude/commands/pr-review.md'), 'old\n');
+    const r = install(repo, '--no-gh-alias');
+    assert.equal(r.code, 0, r.out);
+    const s = settings();
+    assert.deepEqual(s.permissions, { allow: ['Bash(npm test:*)'] });
+    assert.deepEqual(s.hooks.PreToolUse, [{ matcher: 'Edit', hooks: [{ type: 'command', command: 'lint.sh' }] }]);
+    assert.deepEqual(s.hooks.PostToolUse, [
+      { matcher: 'Bash', hooks: [{ type: 'command', command: 'audit.sh' }] },
+      { matcher: 'Bash', hooks: [{ type: 'command', command: HOOK, timeout: 30 }] },
+    ]);
+    assert.ok(!fs.existsSync(path.join(repo, '.claude/pr-review')));
+    assert.ok(!fs.existsSync(path.join(repo, '.claude/commands/pr-review.md')));
+  });
+
+  it('sets the gh aliases, and removes the old prr alias', (t) => {
+    const { repo, state, install, ghCalls } = setup(t);
+    fs.writeFileSync(state, JSON.stringify({ aliasList: "prr: !node .claude/pr-review/review.mjs\n" }));
+    assert.equal(install(repo).code, 0);
+    const calls = ghCalls();
+    const set = calls.filter((c) => c[0] === 'alias' && c[1] === 'set');
+    assert.deepEqual(set.map((c) => c[4]), ['prc', 'prowl']);
+    assert.match(set[0][5], /gh pr create "\$@" && node .*prowl\.mjs"$/);
+    assert.match(set[1][5], /prowl\.mjs" "\$@" --force$/);
+    assert.ok(calls.some((c) => c.join(' ') === 'alias delete prr'));
+  });
+
+  it('refuses a directory that is not a git repository, and prints usage without one', (t) => {
+    const { install } = setup(t);
+    const r = install(tmpDir(t), '--no-gh-alias');
+    assert.equal(r.code, 1);
+    assert.match(r.out, /not a git repo/);
+    const usage = install();
+    assert.equal(usage.code, 1);
+    assert.match(usage.out, /Usage: install\.sh \/path\/to\/repo/);
+  });
+
+  it('installs an engine that runs: --help in the installed copy', (t) => {
+    const { repo, install } = setup(t);
+    install(repo, '--no-gh-alias');
+    const r = spawnSync(process.execPath, [path.join(repo, '.claude/prowl/prowl.mjs'), '--help'], { encoding: 'utf8' });
+    assert.equal(r.status, 0);
+    assert.match(r.stdout, /^prowl: local Claude Code PR review/);
+    assert.match(r.stdout, /--trust/);
+    assert.equal(git(repo, 'status', '--porcelain', '--', 'app.txt'), '');
+  });
+});

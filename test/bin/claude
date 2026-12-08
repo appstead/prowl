@@ -1,0 +1,51 @@
+#!/usr/bin/env node
+// A stand-in for `claude -p`: the agent is named by "AGENT=<name>" in its system prompt; its n-th session plays
+// the n-th entry of script.json[agent] (the last one repeats). Every session is recorded in calls.jsonl.
+const fs = require('node:fs');
+const path = require('node:path');
+const { execSync } = require('node:child_process');
+
+const dir = process.env.FAKE_CLAUDE;
+const argv = process.argv.slice(2);
+const opt = (name) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : undefined);
+const agent = (opt('--append-system-prompt') ?? '').match(/AGENT=(\S+)/)?.[1] ?? 'unknown';
+const script = JSON.parse(fs.readFileSync(path.join(dir, 'script.json'), 'utf8'));
+const countFile = path.join(dir, `count-${agent}`);
+const n = fs.existsSync(countFile) ? Number(fs.readFileSync(countFile, 'utf8')) : 0;
+fs.writeFileSync(countFile, String(n + 1));
+const steps = script[agent] ?? [{}];
+const step = steps[Math.min(n, steps.length - 1)];
+const fill = (v) => JSON.parse(JSON.stringify(v ?? null).replaceAll('{{cwd}}', process.cwd()));
+
+let prompt = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', (d) => (prompt += d));
+process.stdin.on('end', async () => {
+  const start = Date.now();
+  fs.writeFileSync(path.join(dir, `started-${agent}-${n + 1}`), String(process.pid));
+  const probe = Object.fromEntries((step.probe ?? []).map((p) => [p, fs.existsSync(p)]));
+  const diffFile = prompt.match(/ is in (\S+\.diff)/)?.[1];
+  const rec = {
+    agent, n: n + 1, argv, cwd: process.cwd(), prompt, start, probe,
+    diff: diffFile && fs.existsSync(diffFile) ? fs.readFileSync(diffFile, 'utf8') : null,
+    env: Object.fromEntries(['GH_TOKEN', 'GITHUB_TOKEN', 'PROWL_RUNNING', 'CLAUDE_CODE_DISABLE_AUTO_MEMORY'].map((k) => [k, process.env[k] ?? null])),
+  };
+  for (const [f, content] of Object.entries(step.edits ?? {})) {
+    if (content === null) fs.rmSync(f, { force: true });
+    else {
+      fs.mkdirSync(path.dirname(path.resolve(f)), { recursive: true });
+      fs.writeFileSync(f, content);
+    }
+  }
+  if (step.run) execSync(step.run, { stdio: 'ignore', shell: '/bin/sh' });
+  if (step.sleepMs) await new Promise((r) => setTimeout(r, step.sleepMs));
+  rec.end = Date.now();
+  fs.appendFileSync(path.join(dir, 'calls.jsonl'), JSON.stringify(rec) + '\n');
+  if (step.raw !== undefined) process.stdout.write(step.raw);
+  else if (step.exit) process.stderr.write(step.stderr ?? 'claude failed');
+  else process.stdout.write(JSON.stringify({
+    type: 'result', subtype: step.subtype ?? 'success', is_error: Boolean(step.isError), result: step.result ?? '',
+    total_cost_usd: step.cost ?? 0.01, ...(step.isError ? {} : { structured_output: fill(step.output) }),
+  }));
+  process.exitCode = step.exit ?? 0; // not exit(): a large answer to a pipe is still being written
+});

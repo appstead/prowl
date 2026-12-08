@@ -343,6 +343,17 @@ Fixes pushed to `feat/x`: `a1b2c3d` (run `git pull` on your branch).
 
 ---
 
+## Тести
+
+```bash
+node --test test/*.test.mjs
+```
+
+Без залежностей, лише `node:test`. Тести проганяють `prowl.mjs` як процес на справжніх git-репозиторіях
+(bare `origin` у тимчасовій теці), а `gh` і `claude` у них підмінені заглушками з `test/bin/`. Тож нічого
+не йде на GitHub і не витрачає ліміт підписки. Покрито: trust gate, кожен результат прогону, пуш з lease,
+захищені файли, redact, `--trust`, сигнали й прибирання, хук і `install.sh`.
+
 ## Лого
 
 `design/prowl.py` — це скрипт Blender. Він бере сову PeekOwl і робить з неї ревізора: круглі окуляри з фіолетовою
