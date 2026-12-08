@@ -1090,5 +1090,8 @@ describe('with Claudestrator', () => {
     p.gh({ pr: { isDraft: true } });
     assert.match(p.run(FG, cs.env()).stderr, /is a draft, skipping/);
     assert.deepEqual(cs.calls(), []);
+    p.gh({ pr: { state: 'CLOSED' } });
+    assert.match(p.run(FG, cs.env()).stderr, /is closed, skipping/);
+    assert.deepEqual(cs.calls(), []);
   });
 });

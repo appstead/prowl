@@ -39,7 +39,11 @@ if [[ $SHARED -eq 1 ]]; then
   copy "$SRC/prowl/config.json" "$ROOT/config.json" "$FORCE_CONFIG"
   copy "$SRC/prowl/scenario.md" "$ROOT/scenario.md" "$FORCE_CONFIG"
   for f in "$SRC/agents/"*.md; do copy "$f" "$ROOT/agents/$(basename "$f")" "$FORCE_AGENTS"; done
-  PROWL=1 node "$ROOT/prowl.mjs" --library >/dev/null 2>&1 && echo "  wrote  library.yaml (prowl as a Claudestrator plugin, from config.json)"
+  if out="$(PROWL=1 node "$ROOT/prowl.mjs" --library 2>&1)"; then
+    echo "  wrote  library.yaml (prowl as a Claudestrator plugin, from config.json)"
+  else
+    echo "  could not write the Claudestrator library library.yaml: $out" >&2
+  fi
   cat <<EOF
 
 Next:
@@ -62,7 +66,11 @@ copy "$SRC/prowl/config.json" "$DEST/prowl/config.json" "$FORCE_CONFIG"
 copy "$SRC/prowl/scenario.md" "$DEST/prowl/scenario.md" "$FORCE_CONFIG"
 copy "$SRC/commands/prowl.md" "$DEST/commands/prowl.md" 1
 for f in "$SRC/agents/"*.md; do copy "$f" "$DEST/agents/$(basename "$f")" "$FORCE_AGENTS"; done
-PROWL=1 node "$DEST/prowl/prowl.mjs" --library >/dev/null 2>&1 && echo "  wrote  .claude/prowl.yaml (prowl as a Claudestrator plugin, from config.json)"
+if out="$(PROWL=1 node "$DEST/prowl/prowl.mjs" --library 2>&1)"; then
+  echo "  wrote  .claude/prowl.yaml (prowl as a Claudestrator plugin, from config.json)"
+else
+  echo "  could not write the Claudestrator library .claude/prowl.yaml: $out" >&2
+fi
 
 # The PostToolUse hook, merged into the shared project settings (once); the hook of the tool's old name goes.
 SETTINGS="$DEST/settings.json"
