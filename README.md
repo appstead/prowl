@@ -468,6 +468,7 @@ Security:
 | Symptom | Cause and fix |
 |---|---|
 | Nothing happened after the PR was created | the PR was created neither through Claude Code nor through `gh prc` → `gh prowl`. Or the PR is a draft → `reviewDrafts: true` or `gh prowl`. Or it is turned off with `PROWL=0`. Or Claudestrator took it: the hook's message names its task |
+| install.sh: `prowl cannot run: could not write the Claudestrator library …` | `prowl.mjs` could not read `config.json` (often one kept as "yours" on update that is now invalid or outdated) or could not write the file. The error after the colon names the problem. Until it is fixed, no review starts, with or without Claudestrator → fix `config.json`, then run install.sh or `node .claude/prowl/prowl.mjs --library` again |
 | `no pull request found` | the branch has no PR, or the active `gh` account cannot see the repository → set `github.account` (3.1) |
 | `gh has no token for account …` | `gh auth login` to add that account |
 | `agent "…" not found` | a name in `reviewers` or `fixer` does not match `name` in `.claude/agents/*.md` |
