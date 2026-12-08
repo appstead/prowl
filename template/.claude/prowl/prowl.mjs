@@ -236,15 +236,20 @@ function registerRun({ pr, sc, args, repoRoot, logFile }) {
   const file = path.join(home, 'runs', `prowl-${owner}-${name}-${pr.number}.json`);
   const argv = [String(pr.number), '--scenario', sc.name, ...(args.trust ? ['--trust'] : []), ...(args.dry ? ['--dry-run'] : [])];
   const entry = { plugin: 'prowl', pid: process.pid, node: process.execPath, script: SELF, argv, repoRoot, pr: pr.number, url: pr.url, title: pr.title, scenario: sc.name, log: logFile, startedAt: new Date().toISOString(), status: 'running' };
-  // A list that cannot be written is no reason to stop a review.
-  const write = (e) => {
+  // A list that cannot be written is no reason to stop a review, nor to replace its result: it is only said.
+  const guard = (what, fn) => {
     try {
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(file, `${JSON.stringify(e, null, 2)}\n`);
-    } catch {}
+      fn();
+    } catch (e) {
+      log(`could not ${what} ${file} for Claudestrator's running reviews: ${e.message}`);
+    }
   };
+  const write = (e) => guard('write', () => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, `${JSON.stringify(e, null, 2)}\n`);
+  });
   write(entry);
-  return { stopped: (sig) => write({ ...entry, status: 'stopped', signal: sig, endedAt: new Date().toISOString() }), ended: () => fs.rmSync(file, { force: true }) };
+  return { stopped: (sig) => write({ ...entry, status: 'stopped', signal: sig, endedAt: new Date().toISOString() }), ended: () => guard('remove', () => fs.rmSync(file, { force: true })) };
 }
 
 /** Hands the review to Claudestrator: once per commit unless forced, as prowl's own runs. */
