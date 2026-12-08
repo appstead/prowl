@@ -26,6 +26,9 @@ never weaken the control to make something work (`ai-rules.md` → Safety).
   outside it only when needed (the diff in prowl's private directory).
 - No agent gets `GH_TOKEN` / `GITHUB_TOKEN`, a settings file (`--setting-sources ""`), MCP servers
   (`--strict-mcp-config`), auto memory, or a shell beyond exact check commands.
+- `worktreeLinks` (big untracked directories such as `node_modules`) are symlinked only while the fixer, checks
+  and commit hooks run; every agent is denied them, so no agent writes through a link into your checkout.
+- The fix commit runs your git hooks; a relative `core.hooksPath` resolves against your checkout, not the PR's tree.
 - `worktreeFiles` (secrets the checks need) are present only while the fixer and checks run, and every agent
   is denied them.
 - Agent definitions come from the author's checkout, never from the PR.

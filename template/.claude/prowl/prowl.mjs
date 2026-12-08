@@ -152,9 +152,38 @@ function loadConfig(name, dir = HERE) {
   if (!Number.isInteger(sc.rounds) || sc.rounds < 1) die(`scenario ${scenarioName}: rounds must be 1 or more`);
   if (typeof sc.parallel !== 'boolean') die(`scenario ${scenarioName}: parallel must be true or false`);
   for (const s of [...sc.fix, ...Object.keys(sc.until ?? {})]) if (!SEVERITIES.includes(s)) die(`scenario ${scenarioName}: unknown severity "${s}"`);
+  if (cfg.repos !== undefined && !(Array.isArray(cfg.repos) && cfg.repos.every((r) => typeof r === 'string' && /^[^/\s]+\/[^/\s]+$/.test(r)))) die('config.json: repos must be a list of "owner/name"');
   const instr = path.resolve(dir, sc.instructions);
   sc.instructionsText = fs.existsSync(instr) ? fs.readFileSync(instr, 'utf8').trim() : '';
   return { cfg, sc };
+}
+
+// ---- checkout -----------------------------------------------------------------------------------------------------
+// owner/name of a GitHub URL or remote: https://github.com/o/n(.git), git@github.com:o/n.git, an ssh host alias.
+const repoOf = (url) => url.trim().replace(/\.git$/, '').replace(/\/+$/, '').match(/[:/]([^/:\s]+)\/([^/:\s]+)$/)?.slice(1).join('/').toLowerCase() ?? '';
+const originOf = (dir) => {
+  const r = run('git', ['config', '--get', 'remote.origin.url'], { cwd: dir });
+  return r.code === 0 ? repoOf(r.stdout) : '';
+};
+const topOf = (dir) => {
+  const r = run('git', ['rev-parse', '--show-toplevel'], { cwd: dir });
+  return r.code === 0 ? r.stdout.trim() : '';
+};
+
+// The checkout to review in: the current one, or for a PR link given elsewhere, the clone of the link's repository
+// that sits next to the repository (or directory) prowl is installed in.
+function findCheckout(pr) {
+  const here = topOf(process.cwd());
+  const want = pr.match(/^https?:\/\/[^/]+\/([^/\s]+\/[^/\s]+)\/pull\/\d+/)?.[1].toLowerCase();
+  if (!want || (here && originOf(here) === want)) return here || die('not inside a git repository');
+  const parent = path.dirname(topOf(HERE) || HERE);
+  const found = fs.readdirSync(parent, { withFileTypes: true })
+    .filter((e) => e.isDirectory() && fs.existsSync(path.join(parent, e.name, '.git')))
+    .map((e) => path.join(parent, e.name))
+    .filter((d) => originOf(d) === want);
+  if (found.length === 1) return found[0];
+  if (found.length > 1) die(`more than one checkout of ${want} in ${parent} (${found.map((d) => path.basename(d)).join(', ')}): run prowl from the one to use`);
+  return die(`no checkout of ${want} in ${parent}: clone it there, or run prowl from its checkout`);
 }
 
 // ---- main -------------------------------------------------------------------------------------------------------
@@ -163,9 +192,7 @@ async function main() {
   const args = parseArgs(process.argv.slice(2));
   const { cfg, sc } = loadConfig(args.scenario);
 
-  const top = run('git', ['rev-parse', '--show-toplevel']);
-  if (top.code !== 0) die('not inside a git repository');
-  const repoRoot = top.stdout.trim();
+  const repoRoot = findCheckout(args.pr);
   process.chdir(repoRoot);
 
   // gh as the account this repo is configured for, not whichever is active.
@@ -177,11 +204,17 @@ async function main() {
   }
   const gh = (...a) => run('gh', a, { cwd: repoRoot, env });
 
+  const here = gh('repo', 'view', '--json', 'url', '--jq', '.url').stdout.trim();
+  // A shared install's hook fires after every gh pr create on the machine: only the listed repositories are reviewed.
+  if (Array.isArray(cfg.repos)) {
+    const name = here.replace(/^https?:\/\/[^/]+\//, '').replace(/\/$/, '').toLowerCase();
+    if (!cfg.repos.some((r) => r.toLowerCase() === name)) return log(`${name || 'this repository'} is not in "repos" of ${path.join(HERE, 'config.json')}, skipping`);
+  }
+
   const view = gh('pr', 'view', ...(args.pr ? [args.pr] : []), '--json', 'number,url,title,body,headRefOid,headRefName,baseRefName,isDraft,state,isCrossRepository,mergeCommit,author');
   if (view.code !== 0) die(`no pull request found${args.pr ? ` for ${args.pr}` : ' for this branch'}: ${oneLine(view.stderr)}`);
   const pr = JSON.parse(view.stdout);
   // The detached run, the push and the comment all work on this repository: a PR of another one is refused.
-  const here = gh('repo', 'view', '--json', 'url', '--jq', '.url').stdout.trim();
   if (!here || !pr.url.startsWith(`${here}/pull/`)) die(`${pr.url} is not a pull request of this repository (${here || 'unknown'}): run prowl from a checkout of its repository`);
 
   // Someone else's PR runs their code here (checks) and feeds their text to agents with your tools: only with --trust.
@@ -308,8 +341,16 @@ class Review {
     // Paths come back unquoted (a non-ASCII name is compared and staged as the real path, not "\320...").
     // A relative core.hooksPath resolves inside the PR's tree: its post-checkout would run on worktree add. In a
     // --trust run no hook runs at all.
-    const noHooks = this.args?.trust || a[0] === 'worktree' ? ['-c', 'core.hooksPath=/dev/null'] : [];
-    return run('git', ['-c', 'core.quotepath=false', ...noHooks, ...a], { cwd: this.wt ?? this.repoRoot, env: this.env });
+    const hooks = this.args?.trust || a[0] === 'worktree' ? ['-c', 'core.hooksPath=/dev/null'] : this.hooksPath();
+    return run('git', ['-c', 'core.quotepath=false', ...hooks, ...a], { cwd: this.wt ?? this.repoRoot, env: this.env });
+  }
+
+  // A relative core.hooksPath (husky's .husky/_) names a directory the worktree does not have, so git would run no
+  // hook there: it is pinned to your checkout, whose hooks then run for the fix as they do for your own commits.
+  hooksPath() {
+    if (this.hooksArgs) return this.hooksArgs;
+    const p = run('git', ['config', '--type=path', '--get', 'core.hooksPath'], { cwd: this.repoRoot, env: this.env }).stdout.trim();
+    return (this.hooksArgs = p && !path.isAbsolute(p) ? ['-c', `core.hooksPath=${path.resolve(this.repoRoot, p)}`] : []);
   }
 
   async run() {
@@ -403,15 +444,23 @@ class Review {
       const parts = path.normalize(f).split(path.sep);
       if (path.isAbsolute(f) || parts.includes('..')) die(`worktreeFiles entry ${f} must be a path inside the repository`);
     }
+    // Untracked directories the fix's checks and commit hooks need (node_modules): linked, not copied, as they are big.
+    this.links = (this.cfg.worktreeLinks ?? []).filter((f) => this.localFile(f));
+    const unlinked = (this.cfg.worktreeLinks ?? []).filter((f) => !this.localFile(f));
+    if (unlinked.length) this.notes.push(`worktreeLinks not found in this checkout or the main one: ${unlinked.map((f) => `\`${f}\``).join(', ')}; checks and hooks that need them will fail.`);
+    for (const f of this.links) {
+      const parts = path.normalize(f).split(path.sep);
+      if (path.isAbsolute(f) || parts.includes('..')) die(`worktreeLinks entry ${f} must be a path inside the repository`);
+    }
     for (const a of [...this.sc.reviewers.map(agentName), this.sc.fix.length ? this.sc.fixer : null].filter(Boolean)) this.agentDef(a);
   }
 
-  // An agent file of your checkout's .claude/agents, else your user agents: never the PR's, which could rewrite
-  // its own reviewer.
+  // An agent file of your checkout's .claude/agents, else of prowl's own agents/ (a shared install), else your user
+  // agents: never the PR's, which could rewrite its own reviewer.
   agentDef(name) {
     this.agentDefs ??= {};
     if (this.agentDefs[name]) return this.agentDefs[name];
-    const dirs = [path.join(this.repoRoot, '.claude', 'agents'), path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'agents')];
+    const dirs = [path.join(this.repoRoot, '.claude', 'agents'), path.join(HERE, 'agents'), path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'agents')];
     const file = dirs.map((d) => path.join(d, `${name}.md`)).find((f) => fs.existsSync(f));
     if (!file) die(`agent "${name}" not found: no ${name}.md in ${dirs.join(' or ')}`);
     const text = fs.readFileSync(file, 'utf8');
@@ -521,27 +570,45 @@ class Review {
     // A --trust run builds nothing, so it needs none of them.
     const needed = !this.args.trust && this.sc.checks.length + this.sc.fixerBash.length > 0;
     if (needed) this.copyExtraFiles();
+    // The commit hooks run in every run but a --trust one, with or without checks.
+    if (!this.args.trust) this.linkDirs();
     try {
       return await this.fixAttempts(round, findings);
     } finally {
       if (needed) for (const f of this.extraFiles) fs.rmSync(path.join(this.wt, f), { recursive: true, force: true });
+      for (const f of this.links ?? []) if (fs.lstatSync(path.join(this.wt, f), { throwIfNoEntry: false })?.isSymbolicLink()) fs.unlinkSync(path.join(this.wt, f));
     }
   }
 
   copyExtraFiles() {
-    const dir = this.wt;
     for (const f of this.extraFiles) {
-      // The PR's tree is not ours: a committed file or symlink on the way would redirect the copy outside it.
-      const parts = path.normalize(f).split(path.sep);
-      if (path.isAbsolute(f) || parts.includes('..')) die(`worktreeFiles entry ${f} must be a path inside the repository`);
-      for (let i = 1; i <= parts.length; i++) {
-        const p = path.join(dir, ...parts.slice(0, i));
-        const st = fs.lstatSync(p, { throwIfNoEntry: false });
-        if (st && (st.isSymbolicLink() || i === parts.length)) die(`the PR has ${parts.slice(0, i).join('/')} where worktreeFiles entry ${f} goes: not copying over it`);
-      }
-      fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
-      fs.cpSync(this.localFile(f), path.join(dir, f), { recursive: true });
+      this.placeable(f, 'worktreeFiles', 'copying');
+      fs.mkdirSync(path.dirname(path.join(this.wt, f)), { recursive: true });
+      fs.cpSync(this.localFile(f), path.join(this.wt, f), { recursive: true });
     }
+  }
+
+  linkDirs() {
+    for (const f of this.links ?? []) {
+      this.placeable(f, 'worktreeLinks', 'linking');
+      fs.mkdirSync(path.dirname(path.join(this.wt, f)), { recursive: true });
+      fs.symlinkSync(this.localFile(f), path.join(this.wt, f));
+    }
+  }
+
+  // The PR's tree is not ours: a committed file or symlink on the way would redirect a copy or link outside it.
+  placeable(f, key, verb) {
+    const parts = path.normalize(f).split(path.sep);
+    if (path.isAbsolute(f) || parts.includes('..')) die(`${key} entry ${f} must be a path inside the repository`);
+    for (let i = 1; i <= parts.length; i++) {
+      const st = fs.lstatSync(path.join(this.wt, ...parts.slice(0, i)), { throwIfNoEntry: false });
+      if (st && (st.isSymbolicLink() || i === parts.length)) die(`the PR has ${parts.slice(0, i).join('/')} where ${key} entry ${f} goes: not ${verb} over it`);
+    }
+  }
+
+  // What prowl puts into the worktree for the fix: never staged, cleaned or shown to an agent.
+  get local() {
+    return [...(this.extraFiles ?? []), ...(this.links ?? [])];
   }
 
   async fixAttempts(round, findings) {
@@ -584,7 +651,7 @@ class Review {
         noteDropped();
         this.notes.push(`Round ${round}: checks still red after the fix, nothing committed:\n\n\`\`\`\n${tail(red, 30)}\n\`\`\``);
         this.git('reset', '--hard', '--quiet');
-        this.git('clean', '-fdq', '-e', '.claude', ...this.extraFiles.flatMap((f) => ['-e', f]));
+        this.git('clean', '-fdq', '-e', '.claude', ...this.local.flatMap((f) => ['-e', f]));
         return { ...report, stop: 'checks-failed' };
       }
       // The next attempt starts from the staged fix, not from what the red checks wrote.
@@ -660,12 +727,12 @@ class Review {
   }
 
   excludes() {
-    return [...PROTECTED.map((p) => `:(exclude)${p.replace(/\/$/, '')}`), ':(exclude,glob)**/CLAUDE.md', ...this.extraFiles.map((f) => `:(exclude)${f}`)];
+    return [...PROTECTED.map((p) => `:(exclude)${p.replace(/\/$/, '')}`), ':(exclude,glob)**/CLAUDE.md', ...this.local.map((f) => `:(exclude)${f}`)];
   }
 
-  // Untracked, not ignored files of the worktree, other than prowl's own and the copied worktreeFiles.
+  // Untracked, not ignored files of the worktree, other than prowl's own, the copied worktreeFiles and the links.
   untracked() {
-    return this.git('ls-files', '--others', '--exclude-standard', '--', '.', ...this.extraFiles.map((f) => `:(exclude)${f}`)).stdout.split('\n').filter(Boolean);
+    return this.git('ls-files', '--others', '--exclude-standard', '--', '.', ...this.local.map((f) => `:(exclude)${f}`)).stdout.split('\n').filter(Boolean);
   }
 
   // Leaves in the worktree only what may be committed: protected tracked files back to HEAD, and new files
@@ -737,7 +804,7 @@ class Review {
     const argv = ['-p', '--append-system-prompt', def.prompt, '--output-format', 'json', '--json-schema', JSON.stringify(schema),
       '--setting-sources', '', '--strict-mcp-config', '--tools', builtIn.join(','),
       '--permission-mode', 'dontAsk', '--allowedTools', tools.join(','),
-      ...(this.extraFiles?.length ? ['--disallowedTools', this.extraFiles.flatMap((f) => ['Read', 'Grep', 'Edit', 'Write', 'MultiEdit'].map((t) => `${t}(./${f})`)).join(',')] : []), '--no-session-persistence',
+      ...(this.local.length ? ['--disallowedTools', this.local.flatMap((f) => ['Read', 'Grep', 'Edit', 'Write', 'MultiEdit'].flatMap((t) => [`${t}(./${f})`, ...((this.links ?? []).includes(f) ? [`${t}(./${f}/**)`] : [])])).join(',')] : []), '--no-session-persistence',
       ...(o.model ? ['--model', o.model] : []), ...(o.effort ? ['--effort', o.effort] : []), ...(o.budgetUsd ? ['--max-budget-usd', String(o.budgetUsd)] : [])];
     const timeoutMs = (o.timeoutMin ?? this.cfg.agentTimeoutMin ?? 30) * 60 * 1000;
     for (let attempt = 1; attempt <= 2; attempt++) {

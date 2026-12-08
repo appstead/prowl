@@ -5,7 +5,7 @@ Guidance for AI coding agents in this repository. **Talk to the user in Ukrainia
 ## Project
 
 prowl reviews a pull request on its author's own machine and Claude subscription: Claude Code agents
-review it, a fixer fixes the blocker and major findings, prowl commits and pushes the fix, and one PR
+review it, a fixer fixes the findings its scenario names, prowl commits and pushes the fix, and one PR
 comment reports the result. `install.sh` copies `template/.claude/` into a target repository. The engine
 reads untrusted text (PR diff, title, body) and drives agents that edit code, so what matters most:
 **nothing private reaches a public comment or commit, nobody else's code runs on the author's machine
@@ -24,6 +24,7 @@ Run from the repository root.
 | Command | Purpose |
 |---------|---------|
 | `./install.sh /path/to/repo [--no-gh-alias] [--force-agents] [--force-config]` | Install or update prowl in a repository |
+| `./install.sh --shared /path/to/dir [--force-agents] [--force-config]` | Install or update one shared prowl for many repositories; `<dir>/setup.sh` wires up a machine |
 | `node .claude/prowl/prowl.mjs <PR> --dry-run --fg` | In an installed repository: full run, no push, no comment |
 | `/Applications/Blender.app/Contents/MacOS/Blender -b -P design/prowl.py -- "$PWD/design/prowl-logo.png" 1024 128 "$PWD/design/prowl-icon.png"` | Render the logo and icon (`README.md` → Logo) |
 
@@ -31,7 +32,7 @@ Run from the repository root.
 
 | Gate | Command |
 |------|---------|
-| syntax | `node --check template/.claude/prowl/prowl.mjs && bash -n install.sh template/.claude/prowl/pr-create-hook.sh` |
+| syntax | `node --check template/.claude/prowl/prowl.mjs && bash -n install.sh template/.claude/prowl/pr-create-hook.sh template/shared/setup.sh` |
 | test | `node --test test/*.test.mjs` |
 | config | `jq empty template/.claude/prowl/config.json` |
 | install | `./install.sh "$(mktemp -d)"` into a fresh `git init` repository, then the syntax gate on its `.claude/prowl/` |
@@ -44,11 +45,12 @@ GitHub, so ask before running one.
 ## Architecture
 
 ```
-install.sh                        copies template/.claude into a repo, merges the hook, sets gh aliases
+install.sh                        copies template/.claude into a repo (or --shared into one directory), merges the hook
 template/.claude/prowl/prowl.mjs  the engine: trust gate, worktree, review and fix rounds, checks, push, comment
 template/.claude/prowl/           pr-create-hook.sh (PostToolUse hook), config.json (scenarios), scenario.md
 template/.claude/agents/          reviewer, security reviewer, tests reviewer, fixer prompts
 template/.claude/commands/        the /prowl slash command
+template/shared/setup.sh          a shared install's per-machine setup: user hook, /prowl, gh aliases
 test/                             node:test suites; test/bin/ fakes gh, claude and osascript
 design/                           the logo, its renders and the Blender script
 README.md                         user guide (Ukrainian): install, config, usage, security, troubleshooting

@@ -390,6 +390,90 @@ describe('worktreeFiles: local secrets for the checks', () => {
   });
 });
 
+describe('hooks of a relative core.hooksPath (husky): the fix commit runs them like your own commits', () => {
+  // Hooks under .githooks/ that are not committed: the worktree of the PR head has no such directory.
+  const relativeHook = (p, name, body) => {
+    git(p.work, 'config', 'core.hooksPath', '.githooks');
+    const file = path.join(p.work, '.githooks', name);
+    write(file, `#!/bin/sh\n${body}\n`);
+    fs.chmodSync(file, 0o755);
+  };
+
+  it('runs the pre-commit hook of your checkout in the worktree, and commits what it changed', (t) => {
+    const p = project(t);
+    const marker = path.join(p.base, 'pre-commit-ran');
+    relativeHook(p, 'pre-commit', `pwd > '${marker}'\necho formatted >> app.txt && git add app.txt`);
+    p.script(oneFix());
+
+    ok(p.run(FG));
+
+    assert.ok(fs.existsSync(marker), 'the hook ran');
+    assert.notEqual(fs.readFileSync(marker, 'utf8').trim(), p.work, 'in the worktree, not your checkout');
+    assert.equal(git(p.origin, 'show', `${p.originHead()}:app.txt`), 'one\nTWO\nformatted');
+  });
+
+  it('a failing hook stops the commit: nothing is pushed', (t) => {
+    const p = project(t);
+    relativeHook(p, 'pre-commit', 'echo lint failed >&2; exit 1');
+    p.script(oneFix());
+
+    ok(p.run(FG));
+
+    assert.equal(p.originHead(), p.head);
+    assert.match(comment(p), /git commit failed \(a pre-commit hook\?\): lint failed/);
+  });
+
+  it('runs no hook in a --trust run', (t) => {
+    const p = project(t);
+    const marker = path.join(p.base, 'pre-commit-ran');
+    relativeHook(p, 'pre-commit', `touch '${marker}'`);
+    p.gh({ pr: { author: { login: 'stranger' } } });
+    p.script(oneFix());
+
+    ok(p.run([...FG, '--trust']));
+
+    assert.ok(!fs.existsSync(marker));
+  });
+});
+
+describe('worktreeLinks: big local directories (node_modules) for the checks and hooks', () => {
+  it('are linked for the fix only, denied to agents, and never committed', (t) => {
+    const p = project(t);
+    write(path.join(p.work, 'deps', 'tool.sh'), 'echo tool\n');
+    const marker = path.join(p.base, 'hook-saw-deps');
+    git(p.work, 'config', 'core.hooksPath', '.githooks');
+    write(path.join(p.work, '.githooks', 'pre-commit'), `#!/bin/sh\ntest -f deps/tool.sh && touch '${marker}'\n`);
+    fs.chmodSync(path.join(p.work, '.githooks', 'pre-commit'), 0o755);
+    p.config({ checks: ['test -f deps/tool.sh'] }, { worktreeLinks: ['deps'] });
+    p.script({
+      'rev-a': [{ ...verdict([finding()]), probe: ['deps/tool.sh'] }, { ...verdict([]), probe: ['deps/tool.sh'] }],
+      fixer: [{ edits: { 'app.txt': 'one\nTWO\n' }, ...fixed(['r1.1']), probe: ['deps/tool.sh'] }],
+    });
+
+    ok(p.run(FG));
+
+    const [r1, r2] = p.calls('rev-a');
+    const [f1] = p.calls('fixer');
+    assert.equal(r1.probe['deps/tool.sh'], false, 'no reviewer sees it');
+    assert.equal(f1.probe['deps/tool.sh'], true);
+    assert.equal(r2.probe['deps/tool.sh'], false, 'removed again before the next review');
+    assert.ok(fs.existsSync(marker), 'the commit hook saw it');
+    for (const c of [r1, f1]) assert.match(opt(c.argv, '--disallowedTools'), /Edit\(\.\/deps\/\*\*\)/);
+    assert.deepEqual(p.changedIn(p.originHead()), ['app.txt']);
+    assert.ok(fs.existsSync(path.join(p.work, 'deps', 'tool.sh')), 'your directory is left as it was');
+  });
+
+  it('notes a missing one instead of failing', (t) => {
+    const p = project(t);
+    p.config({}, { worktreeLinks: ['node_modules'] });
+    p.script({ 'rev-a': [verdict([])] });
+
+    ok(p.run(FG));
+
+    assert.match(comment(p), /worktreeLinks not found in this checkout or the main one: `node_modules`/);
+  });
+});
+
 describe('--trust: someone else\'s PR is read, not run', () => {
   it('builds, hooks and pushes nothing, and leaves the fix on a local branch', (t) => {
     const p = project(t);
@@ -641,5 +725,100 @@ describe('in the background, and when stopped', () => {
     await until(() => !alive(agent), { what: 'the agent to stop' });
     assert.deepEqual(p.posted(), []);
     assertCleanedUp(p);
+  });
+});
+
+describe('shared install: one directory reviews many repositories', () => {
+  // The engine, config and agents in a directory outside the repository, which has none of prowl's files.
+  function shared(t, repos) {
+    const p = project(t);
+    const dir = path.join(p.base, 'shared');
+    fs.renameSync(path.join(p.work, '.claude/prowl'), dir);
+    fs.renameSync(path.join(p.work, '.claude/agents'), path.join(dir, 'agents'));
+    fs.rmdirSync(path.join(p.work, '.claude'));
+    const cfg = JSON.parse(fs.readFileSync(path.join(dir, 'config.json'), 'utf8'));
+    fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ ...cfg, repos }));
+    const run = () => {
+      const r = spawnSync(process.execPath, [path.join(dir, 'prowl.mjs'), ...FG], { cwd: p.work, env: p.env(), encoding: 'utf8', timeout: 60000 });
+      return { code: r.status, stdout: r.stdout, stderr: r.stderr };
+    };
+    return { p, run };
+  }
+
+  it('reviews a listed repository with the agents of the shared directory', (t) => {
+    const { p, run } = shared(t, ['O/R']);
+    p.script({ 'rev-a': [verdict([])] });
+
+    const res = run();
+
+    ok(res);
+    assert.equal(p.calls('rev-a').length, 1);
+    assert.match(comment(p), /Passed/);
+    assert.ok(!fs.existsSync(path.join(p.work, '.claude')), 'nothing of prowl in the repository');
+  });
+
+  it('skips a repository that is not listed in repos, before any agent or PR lookup', (t) => {
+    const { p, run } = shared(t, ['o/other']);
+
+    const res = run();
+
+    ok(res);
+    assert.match(res.stderr, /o\/r is not in "repos" of .*config\.json, skipping/);
+    assert.deepEqual(p.calls(), []);
+    assert.deepEqual(p.posted(), []);
+    assert.ok(!p.ghCalls().some((c) => c.args[0] === 'pr'), 'the PR was not looked up');
+  });
+});
+
+describe('a PR link run from anywhere: the review runs in the clone next to the shared install', () => {
+  // base/tools is the repository prowl is installed in; base/work, its sibling, is the clone of o/r.
+  function linked(t, { clone = true } = {}) {
+    const p = project(t);
+    const tools = path.join(p.base, 'tools');
+    git(p.base, 'init', '-q', tools);
+    const dir = path.join(tools, 'prowl');
+    fs.renameSync(path.join(p.work, '.claude/prowl'), dir);
+    fs.renameSync(path.join(p.work, '.claude/agents'), path.join(dir, 'agents'));
+    // origin names GitHub, as a real clone does; git itself is sent to the bare repository.
+    git(p.work, 'remote', 'set-url', 'origin', 'git@github.com:O/R.git');
+    git(p.work, 'config', `url.${p.origin}.insteadOf`, 'git@github.com:O/R.git');
+    if (!clone) fs.renameSync(p.work, path.join(p.base, 'elsewhere'));
+    const run = (cwd, pr = 'https://github.com/o/r/pull/7') => {
+      const r = spawnSync(process.execPath, [path.join(dir, 'prowl.mjs'), pr, '--fg'], { cwd, env: p.env(), encoding: 'utf8', timeout: 60000 });
+      return { code: r.status, stdout: r.stdout, stderr: r.stderr };
+    };
+    return { p, run };
+  }
+
+  it('reviews in the sibling clone of the link\'s repository, from a directory that is no checkout', (t) => {
+    const { p, run } = linked(t);
+    p.script({ 'rev-a': [verdict([])] });
+
+    const res = run(p.home);
+
+    ok(res);
+    assert.equal(p.calls('rev-a')[0].cwd.startsWith(p.tmp), true, 'reviewed in a worktree');
+    assert.match(comment(p), /Passed/);
+    assert.ok(fs.readdirSync(p.stateDir).some((f) => f.startsWith('done-')), 'its state is in that clone');
+  });
+
+  it('stops when no sibling is a clone of the link\'s repository', (t) => {
+    const { p, run } = linked(t, { clone: false });
+    fs.renameSync(path.join(p.base, 'elsewhere'), path.join(p.home, 'work'));
+
+    const res = run(p.home);
+
+    assert.equal(res.code, 1);
+    assert.match(res.stderr, new RegExp(`no checkout of o/r in ${p.base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}: clone it there, or run prowl from its checkout`));
+    assert.deepEqual(p.calls(), []);
+  });
+
+  it('without a link, outside a checkout, still says it needs one', (t) => {
+    const { p, run } = linked(t);
+
+    const res = run(p.home, '7');
+
+    assert.equal(res.code, 1);
+    assert.match(res.stderr, /not inside a git repository/);
   });
 });
