@@ -130,6 +130,7 @@ Every `gh` call of the review then goes through that account, and the global `gh
 | `repos` | none (every repository) | shared directory only (2.1): the `"owner/name"` repositories to review. The rest are skipped. `[]` turns reviews off everywhere |
 | `worktreeFiles` | `[]` | uncommitted files the checks cannot run without, e.g. `["local.properties"]`, `[".env.test"]`. They are copied into the review's working copy and **never committed** |
 | `worktreeLinks` | `[]` | uncommitted **directories** the checks or the commit's git hooks cannot work without, e.g. `["node_modules", "backend/node_modules"]`. They are not copied but linked (symlink) for the time of the fix. Agents cannot reach them, and they are **never committed**. A pattern works too: `"**/node_modules"` takes every such directory at any depth, except ones git tracks and ones inside a directory already found. A pattern that finds nothing is not an error, so one shared config (2.1) fits different repositories |
+| `worktreeSetup` | `[]` | shell commands run in the review's working copy before each fix, for what it must **generate** rather than link from yours, e.g. `["test ! -f nuxt.config.ts || npx --no-install nuxt prepare"]` for `.nuxt`, which a linked copy would let the hooks (`nuxt typecheck`) overwrite in your checkout. They run the PR's code, without the GitHub token; only their ignored output is kept, anything else is dropped and noted. A failing command is noted and the fix goes on. Not in a `--trust` run |
 | `secretFiles` | `[".env", ".env.local", "keystore.properties"]` | `key=value` files with secrets. The values of secret-looking keys (`password`, `token`, `secret`, `apiKey`…) from them and from `worktreeFiles` are **cut** from the comment as `[redacted]` |
 | `agents.<name>.model` | opus for `prowl-reviewer`, sonnet for the rest | the agent's model: `opus`, `sonnet`, `haiku` or a full ID |
 | `agents.<name>.effort` | `high` / `medium` | `low`, `medium`, `high`, `xhigh`, `max` |
@@ -393,11 +394,13 @@ Security:
   the values from `secretFiles`.
 - Only changes to tracked files and new files the fixer named explicitly are committed. Other new files are removed
   **before** the checks and mentioned in Notes, so `checks` run exactly on what will be committed.
-- What prowl does **not** isolate: the `checks` commands run the code of the PR and the fix as an ordinary process.
+- What prowl does **not** isolate: the `checks` and `worktreeSetup` commands run the code of the PR and the fix as an
+  ordinary process.
   For your own PR this is the same as running the tests yourself. In a `--trust` run they do not run at all.
 - The fix commit goes through your git hooks, as your own commits do. A relative `core.hooksPath` (husky:
   `.husky/_`) is taken from your working copy, because the review's working copy does not have this generated
-  directory. If a hook needs `node_modules`, add them to `worktreeLinks`. A failed hook stops the commit
+  directory. If a hook needs `node_modules`, add them to `worktreeLinks`; what it needs generated (`.nuxt`), to
+  `worktreeSetup`. A failed hook stops the commit
   (❌ commit failed), and nothing is pushed. In a `--trust` run hooks do not run.
 - The fixer cannot commit or push. Changes in `.claude/`, `CLAUDE.md`, `.mcp.json`, git hooks, `.github/workflows/`,
   `.vscode/` and build wrappers (`gradlew`, `gradle/wrapper/`, `mvnw`) are **not committed** and are mentioned in
@@ -433,7 +436,7 @@ Security:
 | ❌ checks red | the tests failed even after the fix. Their output is in the comment's Notes. Nothing was committed |
 | ❌ push failed | you pushed to the branch while the review ran. The fix is on `prowl/pr-<N>` → `git cherry-pick` or `gh prowl` |
 | Tests do not run in the review's working copy | an uncommitted file is missing (`local.properties`, `.env`) → add it to `worktreeFiles` |
-| ❌ commit failed: `… command not found` or `Cannot find module` | the commit's git hook lacks dependencies → add `node_modules` (and `<package>/node_modules`) to `worktreeLinks` |
+| ❌ commit failed: `… command not found` or `Cannot find module` | the commit's git hook lacks dependencies → add `node_modules` (and `<package>/node_modules`) to `worktreeLinks`; a generated file (`.nuxt/…`) → a command that makes it to `worktreeSetup` |
 | An agent "hangs" | it is stopped after `agentTimeoutMin` minutes. Lower that limit or `effort` |
 | I want to see what exactly an agent answered | `.git/prowl/pr-<N>/rN/<agent>.json`; every step of its session: `rN/<agent>.events.jsonl` |
 

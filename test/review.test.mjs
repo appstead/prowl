@@ -289,6 +289,14 @@ describe('runChecks', () => {
     assert.doesNotMatch(env, /gh-secret/);
   });
 
+  it('runs worktreeSetup without the GitHub token', (t) => {
+    const repo = scratchRepo(t);
+    const out = path.join(tmpDir(t), 'env.txt');
+    const r = review(t, repo, { env: { ...process.env, GH_TOKEN: 'gh-secret', GITHUB_TOKEN: 'gh-secret-2' }, cfg: { worktreeSetup: [`env > '${out}'`] } });
+    r.runSetup(1);
+    assert.doesNotMatch(fs.readFileSync(out, 'utf8'), /gh-secret/);
+  });
+
   it('stops at the first red check and returns its command, exit code and output', (t) => {
     const repo = scratchRepo(t);
     const r = review(t, repo, { sc: { ...scenario({ checks: ['echo boom; exit 4', 'touch second'] }), name: 's' } });
