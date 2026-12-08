@@ -55,6 +55,13 @@ describe('loadConfig', () => {
     assert.equal(loadConfig('', dir).sc.instructionsText, '');
   });
 
+  it('takes repos as a list of owner/name, and refuses anything else', (t) => {
+    assert.deepEqual(loadConfig('', withConfig(t, { repos: ['o/r', 'Org/Other'], scenarios: { a: {} } })).cfg.repos, ['o/r', 'Org/Other']);
+    for (const repos of ['o/r', ['o'], ['o/r/x'], ['o r/x'], [7]]) {
+      assert.throws(() => loadConfig('', withConfig(t, { repos, scenarios: { a: {} } })), /config\.json: repos must be a list of "owner\/name"/, JSON.stringify(repos));
+    }
+  });
+
   it('names the scenarios it has when the asked one is missing', (t) => {
     const dir = withConfig(t, { scenarios: { a: {}, b: {} } });
     assert.throws(() => loadConfig('c', dir), /no scenario "c" in config.json \(have: a, b\)/);

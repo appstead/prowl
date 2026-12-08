@@ -152,6 +152,7 @@ function loadConfig(name, dir = HERE) {
   if (!Number.isInteger(sc.rounds) || sc.rounds < 1) die(`scenario ${scenarioName}: rounds must be 1 or more`);
   if (typeof sc.parallel !== 'boolean') die(`scenario ${scenarioName}: parallel must be true or false`);
   for (const s of [...sc.fix, ...Object.keys(sc.until ?? {})]) if (!SEVERITIES.includes(s)) die(`scenario ${scenarioName}: unknown severity "${s}"`);
+  if (cfg.repos !== undefined && !(Array.isArray(cfg.repos) && cfg.repos.every((r) => typeof r === 'string' && /^[^/\s]+\/[^/\s]+$/.test(r)))) die('config.json: repos must be a list of "owner/name"');
   const instr = path.resolve(dir, sc.instructions);
   sc.instructionsText = fs.existsSync(instr) ? fs.readFileSync(instr, 'utf8').trim() : '';
   return { cfg, sc };
@@ -177,11 +178,17 @@ async function main() {
   }
   const gh = (...a) => run('gh', a, { cwd: repoRoot, env });
 
+  const here = gh('repo', 'view', '--json', 'url', '--jq', '.url').stdout.trim();
+  // A shared install's hook fires after every gh pr create on the machine: only the listed repositories are reviewed.
+  if (Array.isArray(cfg.repos)) {
+    const name = here.replace(/^https?:\/\/[^/]+\//, '').replace(/\/$/, '').toLowerCase();
+    if (!cfg.repos.some((r) => r.toLowerCase() === name)) return log(`${name || 'this repository'} is not in "repos" of ${path.join(HERE, 'config.json')}, skipping`);
+  }
+
   const view = gh('pr', 'view', ...(args.pr ? [args.pr] : []), '--json', 'number,url,title,body,headRefOid,headRefName,baseRefName,isDraft,state,isCrossRepository,mergeCommit,author');
   if (view.code !== 0) die(`no pull request found${args.pr ? ` for ${args.pr}` : ' for this branch'}: ${oneLine(view.stderr)}`);
   const pr = JSON.parse(view.stdout);
   // The detached run, the push and the comment all work on this repository: a PR of another one is refused.
-  const here = gh('repo', 'view', '--json', 'url', '--jq', '.url').stdout.trim();
   if (!here || !pr.url.startsWith(`${here}/pull/`)) die(`${pr.url} is not a pull request of this repository (${here || 'unknown'}): run prowl from a checkout of its repository`);
 
   // Someone else's PR runs their code here (checks) and feeds their text to agents with your tools: only with --trust.
@@ -406,12 +413,12 @@ class Review {
     for (const a of [...this.sc.reviewers.map(agentName), this.sc.fix.length ? this.sc.fixer : null].filter(Boolean)) this.agentDef(a);
   }
 
-  // An agent file of your checkout's .claude/agents, else your user agents: never the PR's, which could rewrite
-  // its own reviewer.
+  // An agent file of your checkout's .claude/agents, else of prowl's own agents/ (a shared install), else your user
+  // agents: never the PR's, which could rewrite its own reviewer.
   agentDef(name) {
     this.agentDefs ??= {};
     if (this.agentDefs[name]) return this.agentDefs[name];
-    const dirs = [path.join(this.repoRoot, '.claude', 'agents'), path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'agents')];
+    const dirs = [path.join(this.repoRoot, '.claude', 'agents'), path.join(HERE, 'agents'), path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'agents')];
     const file = dirs.map((d) => path.join(d, `${name}.md`)).find((f) => fs.existsSync(f));
     if (!file) die(`agent "${name}" not found: no ${name}.md in ${dirs.join(' or ')}`);
     const text = fs.readFileSync(file, 'utf8');

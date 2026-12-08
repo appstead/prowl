@@ -178,3 +178,84 @@ describe('install.sh', () => {
     assert.equal(git(repo, 'status', '--porcelain', '--', 'app.txt'), '');
   });
 });
+
+describe('install.sh --shared and setup.sh', () => {
+  function setup(t) {
+    const fake = tmpDir(t);
+    const state = path.join(fake, 'gh.json');
+    fs.writeFileSync(state, '{}');
+    const home = tmpDir(t);
+    const env = { ...process.env, PATH: `${BIN}${path.delimiter}${process.env.PATH}`, FAKE_GH: state, HOME: home, CLAUDE_CONFIG_DIR: path.join(home, '.claude') };
+    const exec = (file, args) => {
+      const r = spawnSync(file, args, { encoding: 'utf8', env });
+      return { code: r.status, out: r.stdout + r.stderr };
+    };
+    const dir = path.join(tmpDir(t), 'prowl');
+    const settings = () => JSON.parse(fs.readFileSync(path.join(home, '.claude/settings.json'), 'utf8'));
+    const ghCalls = () => readJsonl(path.join(fake, 'gh-calls.jsonl')).map((c) => c.args);
+    return { dir, home, exec, settings, ghCalls, install: (...a) => exec(path.join(ROOT, 'install.sh'), a), setupSh: (...a) => exec(path.join(dir, 'setup.sh'), a) };
+  }
+
+  it('puts the engine, hook, setup, config and agents in one directory that needs no git repository', (t) => {
+    const { dir, install, ghCalls } = setup(t);
+
+    const r = install('--shared', dir);
+
+    assert.equal(r.code, 0, r.out);
+    const agents = fs.readdirSync(path.join(TEMPLATE, 'agents'));
+    for (const [f, src] of [['prowl.mjs', 'prowl/prowl.mjs'], ['pr-create-hook.sh', 'prowl/pr-create-hook.sh'], ['config.json', 'prowl/config.json'], ['scenario.md', 'prowl/scenario.md'], ...agents.map((a) => [`agents/${a}`, `agents/${a}`])]) {
+      assert.equal(fs.readFileSync(path.join(dir, f), 'utf8'), fs.readFileSync(path.join(TEMPLATE, src), 'utf8'), f);
+    }
+    for (const f of ['prowl.mjs', 'pr-create-hook.sh', 'setup.sh']) assert.ok(fs.statSync(path.join(dir, f)).mode & 0o100, `${f} is executable`);
+    assert.ok(!fs.existsSync(path.join(dir, '.claude')));
+    assert.deepEqual(ghCalls(), [], 'no gh aliases: setup.sh sets them per machine');
+  });
+
+  it('on update replaces the engine but keeps your config and agents', (t) => {
+    const { dir, install } = setup(t);
+    install('--shared', dir);
+    write(path.join(dir, 'config.json'), '{"mine": true}\n');
+    write(path.join(dir, 'agents/prowl-reviewer.md'), 'my reviewer\n');
+    write(path.join(dir, 'prowl.mjs'), 'old engine\n');
+
+    const r = install('--shared', dir);
+
+    assert.equal(r.code, 0, r.out);
+    assert.equal(fs.readFileSync(path.join(dir, 'config.json'), 'utf8'), '{"mine": true}\n');
+    assert.equal(fs.readFileSync(path.join(dir, 'agents/prowl-reviewer.md'), 'utf8'), 'my reviewer\n');
+    assert.equal(fs.readFileSync(path.join(dir, 'prowl.mjs'), 'utf8'), fs.readFileSync(path.join(TEMPLATE, 'prowl/prowl.mjs'), 'utf8'));
+  });
+
+  it('setup.sh adds one user hook, keeps your other settings and replaces a prowl hook of an old place', (t) => {
+    const { dir, home, install, setupSh, settings } = setup(t);
+    install('--shared', dir);
+    write(path.join(home, '.claude/settings.json'), JSON.stringify({
+      model: 'opus',
+      hooks: { PostToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'audit.sh' }, { type: 'command', command: '"/old/place/pr-create-hook.sh"' }] }] },
+    }));
+
+    assert.equal(setupSh('--no-gh-alias').code, 0);
+    assert.equal(setupSh('--no-gh-alias').code, 0);
+
+    const s = settings();
+    assert.equal(s.model, 'opus');
+    assert.deepEqual(s.hooks.PostToolUse, [
+      { matcher: 'Bash', hooks: [{ type: 'command', command: 'audit.sh' }] },
+      { matcher: 'Bash', hooks: [{ type: 'command', command: `"${dir}/pr-create-hook.sh"`, timeout: 30 }] },
+    ]);
+  });
+
+  it('setup.sh writes /prowl and the gh aliases for the engine of its directory', (t) => {
+    const { dir, home, install, setupSh, ghCalls } = setup(t);
+    install('--shared', dir);
+
+    assert.equal(setupSh().code, 0);
+
+    const command = fs.readFileSync(path.join(home, '.claude/commands/prowl.md'), 'utf8');
+    assert.match(command, new RegExp(`^node "${dir.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}/prowl\\.mjs" \\$ARGUMENTS --force$`, 'm'));
+    const set = ghCalls().filter((c) => c[0] === 'alias' && c[1] === 'set');
+    assert.deepEqual(set.map((c) => c[4]), ['prc', 'prowl']);
+    assert.equal(set[0][5], `gh pr create "$@" && node "${dir}/prowl.mjs"`);
+    assert.equal(set[1][5], `node "${dir}/prowl.mjs" "$@" --force`);
+  });
+});

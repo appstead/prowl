@@ -643,3 +643,45 @@ describe('in the background, and when stopped', () => {
     assertCleanedUp(p);
   });
 });
+
+describe('shared install: one directory reviews many repositories', () => {
+  // The engine, config and agents in a directory outside the repository, which has none of prowl's files.
+  function shared(t, repos) {
+    const p = project(t);
+    const dir = path.join(p.base, 'shared');
+    fs.renameSync(path.join(p.work, '.claude/prowl'), dir);
+    fs.renameSync(path.join(p.work, '.claude/agents'), path.join(dir, 'agents'));
+    fs.rmdirSync(path.join(p.work, '.claude'));
+    const cfg = JSON.parse(fs.readFileSync(path.join(dir, 'config.json'), 'utf8'));
+    fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ ...cfg, repos }));
+    const run = () => {
+      const r = spawnSync(process.execPath, [path.join(dir, 'prowl.mjs'), ...FG], { cwd: p.work, env: p.env(), encoding: 'utf8', timeout: 60000 });
+      return { code: r.status, stdout: r.stdout, stderr: r.stderr };
+    };
+    return { p, run };
+  }
+
+  it('reviews a listed repository with the agents of the shared directory', (t) => {
+    const { p, run } = shared(t, ['O/R']);
+    p.script({ 'rev-a': [verdict([])] });
+
+    const res = run();
+
+    ok(res);
+    assert.equal(p.calls('rev-a').length, 1);
+    assert.match(comment(p), /Passed/);
+    assert.ok(!fs.existsSync(path.join(p.work, '.claude')), 'nothing of prowl in the repository');
+  });
+
+  it('skips a repository that is not listed in repos, before any agent or PR lookup', (t) => {
+    const { p, run } = shared(t, ['o/other']);
+
+    const res = run();
+
+    ok(res);
+    assert.match(res.stderr, /o\/r is not in "repos" of .*config\.json, skipping/);
+    assert.deepEqual(p.calls(), []);
+    assert.deepEqual(p.posted(), []);
+    assert.ok(!p.ghCalls().some((c) => c.args[0] === 'pr'), 'the PR was not looked up');
+  });
+});
