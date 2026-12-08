@@ -335,8 +335,27 @@ git pull
 ```
 
 ### With Claudestrator
-If [Claudestrator](https://github.com/appstead/claudestrator) is installed (its `claudestrator` command is on `PATH`)
-and the project's Claudestrator has prowl's scenario, named `prowl-<scenario>` (`prowl-review-fix` for `review-fix`),
+prowl works on its own and needs nothing else. It is also a [Claudestrator](https://github.com/appstead/claudestrator)
+plugin: `install.sh` writes `.claude/prowl.yaml` (in a shared install, `library.yaml` beside `config.json`), a
+Claudestrator library generated from `config.json`, and prowl writes it again whenever `config.json` changes (or run
+`node .claude/prowl/prowl.mjs --library`). Commit it with `.claude/`; do not edit it, edit `config.json`.
+
+It holds prowl's agents (their `.claude/agents/prowl-*.md` as they are, with the model and effort of `config.json`),
+each scenario as `prowl-<scenario>` (the fixer and the reviewers in a Loop with the scenario's `rounds`, `until` and
+`fix`; reviewers at once when `parallel`; `scenario.md` as each step's instructions; `push` and `post` as pushing
+and posting without asking), and a plugin manifest: what it needs of Claudestrator, and that a new pull request starts
+`prowl-<defaultScenario>`. `checks` stay prowl's own: in Claudestrator a repo's checks are its `gates`.
+
+To use it, list it in the project's `.claudestrator/config.yaml`:
+
+```yaml
+libraries:
+  - ../.claude/prowl.yaml
+```
+
+Claudestrator asks you once to approve its pushing and posting without asking (a project's config may not loosen
+that by itself). Then, when the `claudestrator` command is on `PATH` and the project's Claudestrator has prowl's
+scenario, named `prowl-<scenario>` (`prowl-review-fix` for `review-fix`),
 every start of prowl (the hook, `gh prc`, `gh prowl`, `/prowl`) hands the review to Claudestrator. You follow it in
 Claudestrator's dashboard, and its engine fixes, pushes and posts the comment. A commit Claudestrator already reviewed,
 or a pull request it still reviews, is not reviewed again, unless you run it with `--force`. Closed pull requests and

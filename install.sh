@@ -39,12 +39,14 @@ if [[ $SHARED -eq 1 ]]; then
   copy "$SRC/prowl/config.json" "$ROOT/config.json" "$FORCE_CONFIG"
   copy "$SRC/prowl/scenario.md" "$ROOT/scenario.md" "$FORCE_CONFIG"
   for f in "$SRC/agents/"*.md; do copy "$f" "$ROOT/agents/$(basename "$f")" "$FORCE_AGENTS"; done
+  PROWL=1 node "$ROOT/prowl.mjs" --library >/dev/null 2>&1 && echo "  wrote  library.yaml (prowl as a Claudestrator plugin, from config.json)"
   cat <<EOF
 
 Next:
   1. List the repositories to review in config.json: "repos": ["owner/name", ...].
   2. On every machine that reviews: $ROOT/setup.sh (the hook and /prowl in ~/.claude, gh aliases).
   3. Commit this directory so the team gets it.
+With Claudestrator: list $ROOT/library.yaml under "libraries:" of a project's .claudestrator/config.yaml.
 EOF
   exit 0
 fi
@@ -60,6 +62,7 @@ copy "$SRC/prowl/config.json" "$DEST/prowl/config.json" "$FORCE_CONFIG"
 copy "$SRC/prowl/scenario.md" "$DEST/prowl/scenario.md" "$FORCE_CONFIG"
 copy "$SRC/commands/prowl.md" "$DEST/commands/prowl.md" 1
 for f in "$SRC/agents/"*.md; do copy "$f" "$DEST/agents/$(basename "$f")" "$FORCE_AGENTS"; done
+PROWL=1 node "$DEST/prowl/prowl.mjs" --library >/dev/null 2>&1 && echo "  wrote  .claude/prowl.yaml (prowl as a Claudestrator plugin, from config.json)"
 
 # The PostToolUse hook, merged into the shared project settings (once); the hook of the tool's old name goes.
 SETTINGS="$DEST/settings.json"
@@ -97,4 +100,6 @@ Next:
   2. Describe the run for this repo in .claude/prowl/scenario.md; add checks (tests, lint) to config.json.
   3. Commit .claude/ so the team gets it.
 Try it without changing anything on GitHub:  node .claude/prowl/prowl.mjs <PR> --dry-run --fg
+With Claudestrator: add "../.claude/prowl.yaml" under "libraries:" in .claudestrator/config.yaml, and its
+dashboard runs prowl's reviews (see "With Claudestrator" in prowl's README).
 EOF

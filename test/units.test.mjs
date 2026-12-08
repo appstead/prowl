@@ -3,11 +3,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { tmpDir, TEMPLATE } from './helpers.mjs';
-import { parseArgs, loadConfig, isProtected, counts, withinUntil, near, dedupe, SCENARIO_DEFAULTS, OUTCOME } from '../template/.claude/prowl/prowl.mjs';
+import { parseArgs, loadConfig, libraryFileOf, libraryOf, toYaml, writeLibrary, isProtected, counts, withinUntil, near, dedupe, SCENARIO_DEFAULTS, OUTCOME } from '../template/.claude/prowl/prowl.mjs';
 
 describe('parseArgs', () => {
   it('reads the PR, every flag and both --scenario forms', () => {
-    assert.deepEqual(parseArgs(['12', '--dry-run', '--force', '--trust', '--fg', '--scenario', 'quick']), { pr: '12', scenario: 'quick', dry: true, force: true, fg: true, trust: true });
+    assert.deepEqual(parseArgs(['12', '--dry-run', '--force', '--trust', '--fg', '--scenario', 'quick']), { pr: '12', scenario: 'quick', dry: true, force: true, fg: true, trust: true, library: false });
     assert.equal(parseArgs(['--scenario=deep']).scenario, 'deep');
     assert.equal(parseArgs(['--foreground']).fg, true);
   });
@@ -17,7 +17,7 @@ describe('parseArgs', () => {
   });
 
   it('defaults to nothing set: the PR of the current branch, a detached, normal run', () => {
-    assert.deepEqual(parseArgs([]), { pr: '', scenario: '', dry: false, force: false, fg: false, trust: false });
+    assert.deepEqual(parseArgs([]), { pr: '', scenario: '', dry: false, force: false, fg: false, trust: false, library: false });
   });
 
   it('refuses an unknown option rather than ignoring it', () => {
@@ -177,5 +177,64 @@ describe('outcomes', () => {
     assert.ok(set.length > 5);
     for (const o of set) assert.ok(OUTCOME[o], `no OUTCOME entry for ${o}`);
     for (const o of Object.values(OUTCOME)) assert.ok(o.icon && o.text && o.short);
+  });
+});
+
+describe('prowl as a Claudestrator plugin', () => {
+  /** prowl as install.sh lays it out: in a repository (.claude/prowl, .claude/agents) or shared (all in one folder). */
+  function layout(t, shared) {
+    const root = tmpDir(t);
+    const here = shared ? root : path.join(root, '.claude', 'prowl');
+    const agents = shared ? path.join(root, 'agents') : path.join(root, '.claude', 'agents');
+    fs.mkdirSync(here, { recursive: true });
+    fs.mkdirSync(agents, { recursive: true });
+    for (const f of fs.readdirSync(path.join(TEMPLATE, 'agents'))) fs.copyFileSync(path.join(TEMPLATE, 'agents', f), path.join(agents, f));
+    fs.copyFileSync(path.join(TEMPLATE, 'prowl', 'scenario.md'), path.join(here, 'scenario.md'));
+    return { root, here };
+  }
+  const cfg = () => JSON.parse(fs.readFileSync(path.join(TEMPLATE, 'prowl', 'config.json'), 'utf8'));
+
+  it("is the library of its agents' folder: .claude/prowl.yaml in a repository, library.yaml in a shared install", (t) => {
+    const repo = layout(t, false);
+    assert.equal(libraryFileOf(repo.here), path.join(repo.root, '.claude', 'prowl.yaml'));
+    const shared = layout(t, true);
+    assert.equal(libraryFileOf(shared.here), path.join(shared.root, 'library.yaml'));
+    assert.equal(libraryOf(cfg(), shared.here).agents['prowl-reviewer'].file, './agents/prowl-reviewer.md');
+  });
+
+  it('turns each scenario into one of Claudestrator: its fixer and reviewers in a Loop, its push and post as the PR settings', (t) => {
+    const { here } = layout(t, false);
+    const lib = libraryOf(cfg(), here);
+    assert.deepEqual(lib.plugin, { name: 'prowl', description: 'Local PR review: reviewers, a fixer that pushes to the PR, one comment', requires: ['subagent-file', 'loop-until', 'pr-fix', 'pr-push', 'pr-summary', 'pr-once', 'plugin'], triggers: [{ on: 'pr-created', scenario: 'prowl-review-fix', drafts: false }] });
+    assert.deepEqual(lib.agents, {
+      'prowl-fixer': { file: './agents/prowl-fixer.md', output: 'code', model: 'sonnet', effort: 'medium' },
+      'prowl-reviewer': { file: './agents/prowl-reviewer.md', output: 'verdict', model: 'opus', effort: 'high' },
+      'prowl-security-reviewer': { file: './agents/prowl-security-reviewer.md', output: 'verdict', model: 'sonnet', effort: 'medium' },
+    }, 'only the agents its scenarios run');
+    const step = (agent) => ({ agent, instructions: { file: './prowl/scenario.md' } });
+    assert.deepEqual(lib.scenarios['prowl-review-fix'], {
+      label: 'prowl: review-fix',
+      description: 'Two reviewers at once; blocker and major are fixed, pushed and reviewed again',
+      pr: { push: 'auto', post: 'summary', postWhen: 'auto' },
+      agents: [{ loop: { rounds: 3, until: { blocker: 0, major: 0 }, fix: ['blocker', 'major'], steps: [step('prowl-fixer'), { parallel: [step('prowl-reviewer'), step('prowl-security-reviewer')] }] } }],
+    });
+    assert.deepEqual(lib.scenarios['prowl-review-only'], { label: 'prowl: review-only', description: 'One reviewer, one round, a comment; nothing is changed', pr: { post: 'summary', postWhen: 'auto' }, agents: [step('prowl-reviewer')] });
+  });
+
+  it('keeps fixes local without push, posts nothing without post, and leaves out what until does not count', (t) => {
+    const { here } = layout(t, false);
+    const lib = libraryOf({ scenarios: { quiet: { reviewers: ['prowl-reviewer', 'prowl-tests-reviewer'], parallel: false, until: { blocker: 0, major: null }, push: false, post: false, instructions: 'none.md' } } }, here);
+    assert.deepEqual(lib.scenarios['prowl-quiet'], { label: 'prowl: quiet', pr: { push: 'local', post: 'none' }, agents: [{ loop: { rounds: 3, until: { blocker: 0 }, fix: ['blocker', 'major'], steps: ['prowl-fixer', 'prowl-reviewer', 'prowl-tests-reviewer'] } }] });
+    assert.equal(lib.plugin.triggers, undefined, 'no default scenario: nothing starts it');
+  });
+
+  it('writes it as YAML only when config.json says something new', (t) => {
+    const { root, here } = layout(t, false);
+    assert.equal(writeLibrary(cfg(), here), true);
+    const text = fs.readFileSync(path.join(root, '.claude', 'prowl.yaml'), 'utf8');
+    assert.match(text, /^# prowl as a Claudestrator plugin, written by prowl\.mjs from config\.json: change config\.json, not this file\.\nplugin:\n {2}name: "prowl"\n/);
+    assert.match(text, /\n {6}- loop:\n {10}rounds: 3\n/);
+    assert.equal(writeLibrary(cfg(), here), false);
+    assert.equal(toYaml({ a: [{ b: 1, c: ['x'] }, 'y'], d: {}, e: undefined }), 'a:\n  - b: 1\n    c: ["x"]\n  - "y"\nd: {}');
   });
 });
