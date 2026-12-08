@@ -386,7 +386,7 @@ Without that scenario prowl reviews by itself, as before. `PROWL_ENGINE=prowl` a
 A review prowl runs by itself still shows in Claudestrator, wherever Claudestrator is set up on the machine (a
 `~/.claudestrator` folder): **Plugins → Running reviews** lists every one running on the machine, from any repository.
 There you watch its log live (what `--fg` shows), stop it (as `kill` above), or run it again (as
-`gh prowl <N> --scenario <name> --force`). While it runs, prowl keeps a file for it in `~/.claudestrator/runs/`, and
+`gh prowl <N> --scenario <name> --force`, with its `--trust` and `--dry-run`). While it runs, prowl keeps a file for it in `~/.claudestrator/runs/`, and
 removes it when the review ends. A review stopped by `Ctrl-C` or `kill` stays listed as stopped, to run again or dismiss.
 
 ---
@@ -491,6 +491,7 @@ Security:
 | `no checkout of owner/name in …` | to run by link, clone the repository next to the shared directory, or run prowl from its copy |
 | ❌ review failed | in a later round every reviewer failed (subscription limit?). The report shows the previous round → `gh prowl N` later |
 | `a review of PR #N is already running` | wait for it to finish, or check `.git/prowl/pr-<N>/running.pid` |
+| `could not write/remove … for Claudestrator's running reviews: …` | the review goes on, but Claudestrator's *Running reviews* does not show it (or still shows it). `~/.claudestrator/runs` is not a folder you can write to, or the disk is full → fix that folder's permissions, or remove a file named `runs` |
 | ❌ checks red | the tests failed even after the fix. Their output is in the comment's Notes. Nothing was committed |
 | ❌ push failed | you pushed to the branch while the review ran. The fix is on `prowl/pr-<N>` → `git cherry-pick` or `gh prowl` |
 | Tests do not run in the review's working copy | an uncommitted file is missing (`local.properties`, `.env`) → add it to `worktreeFiles` |

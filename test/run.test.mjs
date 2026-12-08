@@ -835,9 +835,27 @@ describe('in the background, and when stopped', () => {
     await until(() => fs.existsSync(log) && /done: passed/.test(fs.readFileSync(log, 'utf8')), { what: 'the background review' });
     await until(() => !fs.existsSync(path.join(p.stateDir, 'running.pid')), { what: 'the lock to go' });
     assert.ok(fs.existsSync(path.join(p.stateDir, 'report.md')));
-    assert.deepEqual(fs.readdirSync(path.join(p.home, '.claudestrator', 'runs')), [], 'off the list of running reviews once it ends');
-    assert.ok(!fs.existsSync(path.join(project(t).home, '.claudestrator')), 'listed only where Claudestrator is set up');
+    // Off the list of running reviews once it ends.
+    await until(() => fs.readdirSync(path.join(p.home, '.claudestrator', 'runs')).length === 0, { what: 'the run to leave the list' });
     assertCleanedUp(p);
+  });
+
+  it('a list it cannot write is said, and the review goes on', (t) => {
+    const p = project(t);
+    fs.mkdirSync(path.join(p.home, '.claudestrator'));
+    fs.writeFileSync(path.join(p.home, '.claudestrator', 'runs'), 'not a folder');
+    p.script({ 'rev-a': [verdict([])] });
+    const res = p.run([...FG, '--dry-run']);
+    ok(res);
+    assert.match(res.stdout + res.stderr, /could not write .*prowl-o-r-7\.json for Claudestrator's running reviews/);
+    assert.match(res.stdout + res.stderr, /done: passed/);
+  });
+
+  it('a review is listed for Claudestrator only where ~/.claudestrator exists', (t) => {
+    const p = project(t);
+    p.script({ 'rev-a': [verdict([])] });
+    ok(p.run([...FG, '--dry-run']));
+    assert.ok(!fs.existsSync(path.join(p.home, '.claudestrator')), 'nothing created under ~ without Claudestrator');
   });
 
   it('on SIGTERM stops the agents and removes the worktree and the lock', async (t) => {
