@@ -224,6 +224,29 @@ function claudestratorFor({ name, repoRoot, env }) {
   return null;
 }
 
+/**
+ * This run in Claudestrator's list of the reviews running on this machine (~/.claudestrator/runs, only where it is set
+ * up), which watches its log, stops it and runs it again: `node script ...argv` in `repoRoot`. The entry goes when the
+ * review ends; one stopped by a signal stays, marked so; one whose process died is told by its pid.
+ */
+function registerRun({ pr, sc, args, repoRoot, logFile }) {
+  const home = path.join(os.homedir(), '.claudestrator');
+  if (!fs.existsSync(home)) return null;
+  const [, owner, name] = new URL(pr.url).pathname.split('/');
+  const file = path.join(home, 'runs', `prowl-${owner}-${name}-${pr.number}.json`);
+  const argv = [String(pr.number), '--scenario', sc.name, ...(args.trust ? ['--trust'] : []), ...(args.dry ? ['--dry-run'] : [])];
+  const entry = { plugin: 'prowl', pid: process.pid, node: process.execPath, script: SELF, argv, repoRoot, pr: pr.number, url: pr.url, title: pr.title, scenario: sc.name, log: logFile, startedAt: new Date().toISOString(), status: 'running' };
+  // A list that cannot be written is no reason to stop a review.
+  const write = (e) => {
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, `${JSON.stringify(e, null, 2)}\n`);
+    } catch {}
+  };
+  write(entry);
+  return { stopped: (sig) => write({ ...entry, status: 'stopped', signal: sig, endedAt: new Date().toISOString() }), ended: () => fs.rmSync(file, { force: true }) };
+}
+
 /** Hands the review to Claudestrator: once per commit unless forced, as prowl's own runs. */
 function handOff({ cli, scenario, pr, force, repoRoot, env }) {
   const r = run(cli, ['start', pr.url, '--scenario', scenario, ...(force ? [] : ['--once']), '--json'], { cwd: repoRoot, env, timeoutMs: 120000 });
@@ -501,12 +524,14 @@ async function main() {
       fs.ftruncateSync(1, 0);
     } catch {}
   }
+  const listed = registerRun({ pr, sc, args, repoRoot, logFile });
   // Ctrl-C or kill: the agents stop, and the worktree (with its copy of local.properties) and the lock go.
   for (const sig of ['SIGINT', 'SIGTERM']) {
     process.once(sig, () => {
       log(`${sig}: stopping`);
       review.cleanup();
       fs.rmSync(lock, { force: true });
+      listed?.stopped(sig);
       process.exit(sig === 'SIGINT' ? 130 : 143);
     });
   }
@@ -517,6 +542,7 @@ async function main() {
   } finally {
     review.cleanup();
     fs.rmSync(lock, { force: true });
+    listed?.ended();
   }
 }
 

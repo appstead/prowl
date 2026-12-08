@@ -826,6 +826,7 @@ describe('reviewers in parallel or one after another', () => {
 describe('in the background, and when stopped', () => {
   it('detaches, returns at once and writes the review to its log', async (t) => {
     const p = project(t);
+    fs.mkdirSync(path.join(p.home, '.claudestrator'));
     p.script({ 'rev-a': [verdict([])] });
     const res = p.run(['7', '--dry-run']);
     ok(res);
@@ -834,20 +835,31 @@ describe('in the background, and when stopped', () => {
     await until(() => fs.existsSync(log) && /done: passed/.test(fs.readFileSync(log, 'utf8')), { what: 'the background review' });
     await until(() => !fs.existsSync(path.join(p.stateDir, 'running.pid')), { what: 'the lock to go' });
     assert.ok(fs.existsSync(path.join(p.stateDir, 'report.md')));
+    assert.deepEqual(fs.readdirSync(path.join(p.home, '.claudestrator', 'runs')), [], 'off the list of running reviews once it ends');
+    assert.ok(!fs.existsSync(path.join(project(t).home, '.claudestrator')), 'listed only where Claudestrator is set up');
     assertCleanedUp(p);
   });
 
   it('on SIGTERM stops the agents and removes the worktree and the lock', async (t) => {
     const p = project(t);
+    fs.mkdirSync(path.join(p.home, '.claudestrator'));
     p.script({ 'rev-a': [{ ...verdict([]), sleepMs: 30000 }] });
-    const child = p.start(FG);
+    const child = p.start([...FG, '--trust']);
     const started = path.join(p.fake, 'started-rev-a-1');
     await until(() => fs.existsSync(started), { what: 'the reviewer to start' });
     const agent = Number(fs.readFileSync(started, 'utf8'));
+    // Listed for Claudestrator while it runs: what runs it again, and the process to stop.
+    const listed = path.join(p.home, '.claudestrator', 'runs', 'prowl-o-r-7.json');
+    const entry = JSON.parse(fs.readFileSync(listed, 'utf8'));
+    assert.deepEqual(
+      { ...entry, startedAt: typeof entry.startedAt },
+      { plugin: 'prowl', pid: child.pid, node: process.execPath, script: path.join(p.work, '.claude/prowl/prowl.mjs'), argv: ['7', '--scenario', 's', '--trust'], repoRoot: fs.realpathSync(p.work), pr: 7, url: 'https://github.com/o/r/pull/7', title: 'Add two', scenario: 's', log: path.join(fs.realpathSync(p.work), '.git/prowl/pr-7/review.log'), startedAt: 'string', status: 'running' },
+    );
     child.kill('SIGTERM');
     const { code } = await child.exited;
     assert.equal(code, 143);
     assert.match(child.output, /SIGTERM: stopping/);
+    assert.deepEqual(JSON.parse(fs.readFileSync(listed, 'utf8')).status, 'stopped', 'still listed, to run again');
     await until(() => !alive(agent), { what: 'the agent to stop' });
     assert.deepEqual(p.posted(), []);
     assertCleanedUp(p);
