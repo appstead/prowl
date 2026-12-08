@@ -409,8 +409,14 @@ async function main() {
   const cs = !args.dry && claudestratorFor({ name: sc.name, repoRoot, env });
   if (cs) return handOff({ ...cs, pr, force: args.force, repoRoot, env });
 
+  // gh prints an API error's JSON on stdout: without a check, it would be taken for your login.
+  const whoami = () => {
+    const r = gh('api', 'user', '--jq', '.login');
+    if (r.code !== 0) die(`could not read your gh login (${oneLine(r.stderr)}): the GitHub API failed, or gh's token cannot read your user; run prowl again, check gh auth status, or set github.account in config.json`);
+    return r.stdout.trim();
+  };
   // Someone else's PR runs their code here (checks) and feeds their text to agents with your tools: only with --trust.
-  const me = cfg.github?.account || gh('api', 'user', '--jq', '.login').stdout.trim();
+  const me = cfg.github?.account || whoami();
   if (pr.author?.login && pr.author.login !== me && !args.trust) die(`PR #${pr.number} is by ${pr.author.login}, not ${me}: a normal run would build its code here. Add --trust to review it anyway: nothing is then built or pushed, fixes stay on a local branch.`);
   // Who opened the PR is not who wrote its head: anyone who pushed to the branch is checked too.
   if (!args.trust) {
@@ -1214,13 +1220,13 @@ class Review {
     fs.writeFileSync(file, full);
     const gh = (...a) => run('gh', a, { cwd: this.repoRoot, env: this.env });
     // gh prints an API error's JSON on stdout: without a check, it would be taken for a login or a comment's id.
-    const read = (what, ...a) => {
+    const read = ({ what, why }, ...a) => {
       const r = gh(...a);
-      if (r.code !== 0) die(`posting the comment failed: could not read ${what} (${oneLine(r.stderr)}); the gh account prowl uses (github.account, else gh's active one) may not see this repository. The report: ${path.join(this.stateDir, 'report.md')}`);
+      if (r.code !== 0) die(`posting the comment failed: could not read ${what} (${oneLine(r.stderr)}); ${why}. The report: ${path.join(this.stateDir, 'report.md')}`);
       return r.stdout.trim();
     };
-    const me = read('your gh login', 'api', 'user', '--jq', '.login');
-    const ids = read("the pull request's comments", 'api', `repos/{owner}/{repo}/issues/${this.pr.number}/comments`, '--paginate', '--jq', `.[] | select(.user.login == "${me}" and (.body | startswith("${MARKER}"))) | .id`).split('\n').filter(Boolean);
+    const me = read({ what: 'your gh login', why: 'gh is not logged in, or its token cannot read your user (gh auth status; github.account)' }, 'api', 'user', '--jq', '.login');
+    const ids = read({ what: "the pull request's comments", why: "the gh account prowl uses (github.account, else gh's active one) may not see this repository" }, 'api', `repos/{owner}/{repo}/issues/${this.pr.number}/comments`, '--paginate', '--jq', `.[] | select(.user.login == "${me}" and (.body | startswith("${MARKER}"))) | .id`).split('\n').filter(Boolean);
     const r = ids.length
       ? gh('api', '-X', 'PATCH', `repos/{owner}/{repo}/issues/comments/${ids.at(-1)}`, '-F', `body=@${file}`)
       : gh('pr', 'comment', String(this.pr.number), '--body-file', file);

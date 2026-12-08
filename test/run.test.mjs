@@ -207,9 +207,34 @@ describe('review, fix, push, comment', () => {
     p.gh({ commentsFail: true });
     p.script({ 'rev-a': [verdict([])] });
     const res = p.run(FG);
-    assert.notEqual(res.status, 0);
+    assert.equal(res.code, 1);
     assert.match(res.stderr, /posting the comment failed: could not read the pull request's comments \(gh: Not Found \(HTTP 404\)\); the gh account prowl uses .* may not see this repository/);
     assert.deepEqual(p.posted(), []);
+    assertCleanedUp(p);
+  });
+
+  it('says it could not read your login, and posts nothing, when the configured account skips the check before the review', (t) => {
+    const p = project(t);
+    p.config({}, { github: { account: 'me' } });
+    p.gh({ tokens: { me: 't' }, userFail: true });
+    p.script({ 'rev-a': [verdict([])] });
+    const res = p.run(FG);
+    assert.equal(res.code, 1);
+    assert.match(res.stderr, /posting the comment failed: could not read your gh login \(gh: Bad credentials \(HTTP 401\)\)/);
+    assert.deepEqual(p.posted(), []);
+  });
+
+  it('says why it cannot read your gh login, before anything runs', (t) => {
+    const p = project(t);
+    p.gh({ userFail: true });
+    p.script({ 'rev-a': [verdict([])] });
+    const res = p.run(FG);
+    assert.equal(res.code, 1);
+    assert.match(res.stderr, /could not read your gh login \(gh: Bad credentials \(HTTP 401\)\): the GitHub API failed, or gh's token cannot read your user; run prowl again/);
+    assert.doesNotMatch(res.stderr, /Bad credentials",/, 'the error is not taken for a login');
+    assert.deepEqual(p.posted(), []);
+    assert.deepEqual(p.calls(), [], 'no agent ran');
+    assert.deepEqual(p.tmpLeft(), [], 'nothing checked out');
   });
 
   it('a dry run keeps the fix on a local branch and posts nothing', (t) => {

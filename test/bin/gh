@@ -36,7 +36,13 @@ if (a0 === 'auth' && a1 === 'token') {
   if (a1 === 'list') out(state.aliasList ?? '');
 } else if (a0 === 'api') {
   const target = args.find((x, i) => i > 0 && !x.startsWith('-') && args[i - 1] !== '--jq' && args[i - 1] !== '-X' && args[i - 1] !== '-f' && args[i - 1] !== '-F');
-  if (target === 'user') out(state.login ?? 'me');
+  if (target === 'user') {
+    if (state.userFail) {
+      out('{"message":"Bad credentials","status":"401"}');
+      fail('gh: Bad credentials (HTTP 401)');
+    }
+    out(state.login ?? 'me');
+  }
   else if (target === 'graphql') state.editorsFail ? fail('GraphQL: forbidden') : out((state.editors ?? []).join('\n'));
   else if (target.includes('/activity')) state.activityFail ? fail('HTTP 404: Not Found') : out((state.pushers ?? [state.login ?? 'me']).join('\n'));
   else if (args.includes('PATCH')) fs.appendFileSync(path.join(dir, 'posted.jsonl'), JSON.stringify({ kind: 'patch', target, body: bodyOf(args) }) + '\n');
