@@ -383,6 +383,12 @@ drafts are skipped as before, and `--dry-run` always runs here.
 Without that scenario prowl reviews by itself, as before. `PROWL_ENGINE=prowl` always reviews here;
 `PROWL_ENGINE=claudestrator` always hands over, and stops with the reason when it cannot.
 
+A review prowl runs by itself still shows in Claudestrator, wherever Claudestrator is set up on the machine (a
+`~/.claudestrator` folder): **Plugins → Running reviews** lists every one running on the machine, from any repository.
+There you watch its log live (what `--fg` shows), stop it (as `kill` above), or run it again (as
+`gh prowl <N> --scenario <name> --force`). While it runs, prowl keeps a file for it in `~/.claudestrator/runs/`, and
+removes it when the review ends. A review stopped by `Ctrl-C` or `kill` stays listed as stopped, to run again or dismiss.
+
 ---
 
 ## 7. What appears in the PR
