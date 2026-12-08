@@ -510,6 +510,61 @@ describe('worktreeLinks: big local directories (node_modules) for the checks and
   });
 });
 
+describe('worktreeSetup: what the worktree generates for itself (nuxt prepare)', () => {
+  // The PR ignores gen/, as a Nuxt repository ignores .nuxt.
+  const ignoringGen = (p) => {
+    write(path.join(p.work, '.gitignore'), 'gen/\n');
+    git(p.work, 'add', '.gitignore');
+    git(p.work, 'commit', '-qm', 'ignore gen');
+    git(p.work, 'push', '-q', 'origin', 'feat/x');
+    p.gh({ pr: { headRefOid: git(p.work, 'rev-parse', 'HEAD') } });
+  };
+
+  it('runs in the worktree before the fix, so the hooks see its output, which is never committed', (t) => {
+    const p = project(t);
+    ignoringGen(p);
+    const marker = path.join(p.base, 'hook-saw-gen');
+    git(p.work, 'config', 'core.hooksPath', '.githooks');
+    write(path.join(p.work, '.githooks', 'pre-commit'), `#!/bin/sh\ntest -f gen/types.d.ts && touch '${marker}'\n`);
+    fs.chmodSync(path.join(p.work, '.githooks', 'pre-commit'), 0o755);
+    p.config({}, { worktreeSetup: ['mkdir -p gen && echo types > gen/types.d.ts'] });
+    p.script(oneFix({ probe: ['gen/types.d.ts'] }));
+
+    ok(p.run(FG));
+
+    assert.equal(p.calls('fixer')[0].probe['gen/types.d.ts'], true);
+    assert.ok(fs.existsSync(marker), 'the commit hook saw it');
+    assert.ok(!fs.existsSync(path.join(p.work, 'gen')), 'your checkout is left as it was');
+    assert.deepEqual(p.changedIn(p.originHead()), ['app.txt']);
+  });
+
+  it('drops what it writes that is not ignored, and notes a failing command without stopping the fix', (t) => {
+    const p = project(t);
+    p.config({}, { worktreeSetup: ['echo x > stray.txt', 'echo broken >&2; exit 3', 'touch never-run'] });
+    p.script(oneFix());
+
+    ok(p.run(FG));
+
+    const c = comment(p);
+    assert.match(c, /worktreeSetup `echo broken >&2; exit 3` failed \(exit 3\)/);
+    assert.match(c, /worktreeSetup changed `stray\.txt`; that is not committed/);
+    assert.doesNotMatch(c, /never-run/);
+    assert.deepEqual(p.changedIn(p.originHead()), ['app.txt']);
+  });
+
+  it('runs nothing in a --trust run', (t) => {
+    const p = project(t);
+    const marker = path.join(p.base, 'setup-ran');
+    p.config({}, { worktreeSetup: [`touch '${marker}'`] });
+    p.gh({ pr: { author: { login: 'stranger' } } });
+    p.script(oneFix());
+
+    ok(p.run([...FG, '--trust']));
+
+    assert.ok(!fs.existsSync(marker));
+  });
+});
+
 describe('--trust: someone else\'s PR is read, not run', () => {
   it('builds, hooks and pushes nothing, and leaves the fix on a local branch', (t) => {
     const p = project(t);

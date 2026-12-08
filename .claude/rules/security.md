@@ -28,6 +28,8 @@ never weaken the control to make something work (`ai-rules.md` → Safety).
   (`--strict-mcp-config`), auto memory, or a shell beyond exact check commands.
 - `worktreeLinks` (big untracked directories such as `node_modules`) are symlinked only while the fixer, checks
   and commit hooks run; every agent is denied them, so no agent writes through a link into your checkout.
+- `worktreeSetup` commands are the user's own, like `checks`: `sh -c` in the worktree, no GitHub token, never in a
+  `--trust` run; only their ignored output stays.
 - The fix commit runs your git hooks; a relative `core.hooksPath` resolves against your checkout, not the PR's tree.
 - `worktreeFiles` (secrets the checks need) are present only while the fixer and checks run, and every agent
   is denied them.

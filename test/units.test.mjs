@@ -62,6 +62,12 @@ describe('loadConfig', () => {
     }
   });
 
+  it('refuses a worktreeSetup that is not a list of commands', (t) => {
+    for (const worktreeSetup of ['nuxt prepare', [''], [1]]) {
+      assert.throws(() => loadConfig('', withConfig(t, { worktreeSetup, scenarios: { a: {} } })), /config\.json: worktreeSetup must be a list of commands/, JSON.stringify(worktreeSetup));
+    }
+  });
+
   it('names the scenarios it has when the asked one is missing', (t) => {
     const dir = withConfig(t, { scenarios: { a: {}, b: {} } });
     assert.throws(() => loadConfig('c', dir), /no scenario "c" in config.json \(have: a, b\)/);

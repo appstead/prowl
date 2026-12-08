@@ -213,6 +213,7 @@ function loadConfig(name, dir = HERE) {
   if (!Number.isInteger(sc.rounds) || sc.rounds < 1) die(`scenario ${scenarioName}: rounds must be 1 or more`);
   if (typeof sc.parallel !== 'boolean') die(`scenario ${scenarioName}: parallel must be true or false`);
   for (const s of [...sc.fix, ...Object.keys(sc.until ?? {})]) if (!SEVERITIES.includes(s)) die(`scenario ${scenarioName}: unknown severity "${s}"`);
+  if (cfg.worktreeSetup !== undefined && !(Array.isArray(cfg.worktreeSetup) && cfg.worktreeSetup.every((c) => typeof c === 'string' && c.trim()))) die('config.json: worktreeSetup must be a list of commands');
   if (cfg.repos !== undefined && !(Array.isArray(cfg.repos) && cfg.repos.every((r) => typeof r === 'string' && /^[^/\s]+\/[^/\s]+$/.test(r)))) die('config.json: repos must be a list of "owner/name"');
   const instr = path.resolve(dir, sc.instructions);
   sc.instructionsText = fs.existsSync(instr) ? fs.readFileSync(instr, 'utf8').trim() : '';
@@ -642,13 +643,32 @@ class Review {
     const needed = !this.args.trust && this.sc.checks.length + this.sc.fixerBash.length > 0;
     if (needed) this.copyExtraFiles();
     // The commit hooks run in every run but a --trust one, with or without checks.
-    if (!this.args.trust) this.linkDirs();
+    if (!this.args.trust) {
+      this.linkDirs();
+      this.runSetup(round);
+    }
     try {
       return await this.fixAttempts(round, findings);
     } finally {
       if (needed) for (const f of this.extraFiles) fs.rmSync(path.join(this.wt, f), { recursive: true, force: true });
       for (const f of this.links ?? []) if (fs.lstatSync(path.join(this.wt, f), { throwIfNoEntry: false })?.isSymbolicLink()) fs.unlinkSync(path.join(this.wt, f));
     }
+  }
+
+  // What the worktree must generate for itself (nuxt prepare) rather than link from your checkout, where the
+  // hooks would overwrite it. Only ignored output stays: anything else it writes is dropped, like check output.
+  runSetup(round) {
+    for (const c of this.cfg.worktreeSetup ?? []) {
+      log(`setup: ${c}`);
+      const { GH_TOKEN, GITHUB_TOKEN, ...env } = this.env;
+      const r = run('sh', ['-c', c], { cwd: this.wt, env, timeoutMs: 15 * 60 * 1000 });
+      if (r.code !== 0) {
+        this.notes.push(`Round ${round}: worktreeSetup \`${c}\` failed (exit ${r.code}); checks and hooks that need what it makes will fail:\n\n\`\`\`\n${tail(r.stdout + r.stderr, 15)}\n\`\`\``);
+        break;
+      }
+    }
+    const wrote = this.resetToIndex();
+    if (wrote.length) this.notes.push(`Round ${round}: worktreeSetup changed ${wrote.map((p) => `\`${p}\``).join(', ')}; that is not committed.`);
   }
 
   copyExtraFiles() {
