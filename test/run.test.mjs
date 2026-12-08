@@ -1026,3 +1026,69 @@ describe('the notification at the end says which PR, and with terminal-notifier 
     assert.equal(n.args[1], 'display notification "✅ passed: 0 blocker, 0 major, 0 minor" with title "prowl · r #7" subtitle "Add two"');
   });
 });
+
+// A stand-in for Claudestrator's command line, on PATH only for these tests: it lists `scenarios`, answers `start`
+// with `started`, and records each call.
+function claudestrator(p, { scenarios = ['prowl-s'], started = { taskId: 'r-pr-7', created: true } } = {}) {
+  const dir = fs.mkdtempSync(path.join(p.base, 'cs-bin-'));
+  const calls = path.join(dir, 'calls.jsonl');
+  write(path.join(dir, 'claudestrator'), `#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify(args) + '\\n');
+if (args[0] === 'scenarios') process.stdout.write(JSON.stringify(${JSON.stringify(scenarios)}.map((id) => ({ id, label: id, description: '' }))));
+else if (args[0] === 'start') process.stdout.write(JSON.stringify(${JSON.stringify(started)}));
+else process.exit(2);
+`);
+  fs.chmodSync(path.join(dir, 'claudestrator'), 0o755);
+  return {
+    env: (extra = {}) => ({ PATH: `${dir}${path.delimiter}${p.env().PATH}`, ...extra }),
+    calls: () => (fs.existsSync(calls) ? fs.readFileSync(calls, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []),
+  };
+}
+
+describe('with Claudestrator', () => {
+  it('hands the review to it when it has prowl\'s scenario here, once per commit unless forced', (t) => {
+    const p = project(t);
+    const cs = claudestrator(p);
+    const res = p.run(FG, cs.env());
+    ok(res);
+    assert.match(res.stderr, /Claudestrator reviews it: task r-pr-7 \("prowl-s"\), in its dashboard/);
+    assert.deepEqual(cs.calls(), [['scenarios', '--json'], ['start', 'https://github.com/o/r/pull/7', '--scenario', 'prowl-s', '--once', '--json']]);
+    assert.deepEqual(p.calls(), [], 'no agent of prowl ran');
+    ok(p.run([...FG, '--force'], cs.env()));
+    assert.deepEqual(cs.calls().at(-1), ['start', 'https://github.com/o/r/pull/7', '--scenario', 'prowl-s', '--json'], 'forced: reviewed again');
+  });
+
+  it('says what Claudestrator did with a commit it reviewed already', (t) => {
+    const p = project(t);
+    const cs = claudestrator(p, { started: { taskId: 'r-pr-7', created: false, skipped: 'reviewed' } });
+    const res = p.run(FG, cs.env());
+    ok(res);
+    assert.match(res.stderr, new RegExp(`Claudestrator already reviewed ${p.head.slice(0, 7)}: task r-pr-7`));
+  });
+
+  it('reviews here without the scenario, with PROWL_ENGINE=prowl, or on a dry run; PROWL_ENGINE=claudestrator says why it cannot', (t) => {
+    const p = project(t);
+    p.script({ 'rev-a': [verdict([]), verdict([]), verdict([])] });
+    const none = claudestrator(p, { scenarios: ['deliver'] });
+    ok(p.run(FG, none.env()));
+    assert.equal(p.calls().length, 1, 'prowl reviewed it');
+    const cs = claudestrator(p);
+    ok(p.run([...FG, '--force'], cs.env({ PROWL_ENGINE: 'prowl' })));
+    ok(p.run([...FG, '--dry-run'], cs.env()));
+    assert.equal(p.calls().length, 3);
+    assert.ok(!cs.calls().some((c) => c[0] === 'start'), 'never started there');
+    const forced = p.run([...FG, '--force'], none.env({ PROWL_ENGINE: 'claudestrator' }));
+    assert.notEqual(forced.code, 0);
+    assert.match(forced.stderr, /PROWL_ENGINE=claudestrator, but this project's Claudestrator has no scenario "prowl-s"/);
+  });
+
+  it('does not hand over a closed pull request or a draft', (t) => {
+    const p = project(t);
+    const cs = claudestrator(p);
+    p.gh({ pr: { isDraft: true } });
+    assert.match(p.run(FG, cs.env()).stderr, /is a draft, skipping/);
+    assert.deepEqual(cs.calls(), []);
+  });
+});

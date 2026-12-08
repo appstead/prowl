@@ -84,6 +84,8 @@ describe('install.sh', () => {
     const s = settings();
     assert.deepEqual(s.hooks.PostToolUse, [{ matcher: 'Bash', hooks: [{ type: 'command', command: HOOK, timeout: 30 }] }]);
     assert.deepEqual(ghCalls(), [], 'no gh aliases with --no-gh-alias');
+    assert.match(fs.readFileSync(path.join(repo, '.claude/prowl.yaml'), 'utf8'), /\n {4}file: "\.\/agents\/prowl-reviewer\.md"\n/, 'prowl as a Claudestrator plugin, beside its agents');
+    assert.match(r.out, /add "\.\.\/\.claude\/prowl\.yaml" under "libraries:"/);
   });
 
   it('installs at the top of the repository when given a subdirectory', (t) => {
@@ -208,6 +210,7 @@ describe('install.sh --shared and setup.sh', () => {
     }
     for (const f of ['prowl.mjs', 'pr-create-hook.sh', 'setup.sh']) assert.ok(fs.statSync(path.join(dir, f)).mode & 0o100, `${f} is executable`);
     assert.ok(!fs.existsSync(path.join(dir, '.claude')));
+    assert.match(fs.readFileSync(path.join(dir, 'library.yaml'), 'utf8'), /\n {4}file: "\.\/agents\/prowl-reviewer\.md"\n/, 'its library beside its agents');
     assert.deepEqual(ghCalls(), [], 'no gh aliases: setup.sh sets them per machine');
   });
 
