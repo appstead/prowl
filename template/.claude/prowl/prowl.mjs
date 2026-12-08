@@ -1213,8 +1213,14 @@ class Review {
     const file = path.join(this.stateDir, 'comment.md');
     fs.writeFileSync(file, full);
     const gh = (...a) => run('gh', a, { cwd: this.repoRoot, env: this.env });
-    const me = gh('api', 'user', '--jq', '.login').stdout.trim();
-    const ids = gh('api', `repos/{owner}/{repo}/issues/${this.pr.number}/comments`, '--paginate', '--jq', `.[] | select(.user.login == "${me}" and (.body | startswith("${MARKER}"))) | .id`).stdout.trim().split('\n').filter(Boolean);
+    // gh prints an API error's JSON on stdout: without a check, it would be taken for a login or a comment's id.
+    const read = (what, ...a) => {
+      const r = gh(...a);
+      if (r.code !== 0) die(`posting the comment failed: could not read ${what} (${oneLine(r.stderr)}); the gh account prowl uses (github.account, else gh's active one) may not see this repository. The report: ${path.join(this.stateDir, 'report.md')}`);
+      return r.stdout.trim();
+    };
+    const me = read('your gh login', 'api', 'user', '--jq', '.login');
+    const ids = read("the pull request's comments", 'api', `repos/{owner}/{repo}/issues/${this.pr.number}/comments`, '--paginate', '--jq', `.[] | select(.user.login == "${me}" and (.body | startswith("${MARKER}"))) | .id`).split('\n').filter(Boolean);
     const r = ids.length
       ? gh('api', '-X', 'PATCH', `repos/{owner}/{repo}/issues/comments/${ids.at(-1)}`, '-F', `body=@${file}`)
       : gh('pr', 'comment', String(this.pr.number), '--body-file', file);

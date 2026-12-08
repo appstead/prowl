@@ -202,6 +202,16 @@ describe('review, fix, push, comment', () => {
     assert.ok(post.body.startsWith(MARKER));
   });
 
+  it('says it could not read the comments, and posts or patches nothing, when its gh account cannot see them', (t) => {
+    const p = project(t);
+    p.gh({ commentsFail: true });
+    p.script({ 'rev-a': [verdict([])] });
+    const res = p.run(FG);
+    assert.notEqual(res.status, 0);
+    assert.match(res.stderr, /posting the comment failed: could not read the pull request's comments \(gh: Not Found \(HTTP 404\)\); the gh account prowl uses .* may not see this repository/);
+    assert.deepEqual(p.posted(), []);
+  });
+
   it('a dry run keeps the fix on a local branch and posts nothing', (t) => {
     const p = project(t);
     p.script(oneFix());
