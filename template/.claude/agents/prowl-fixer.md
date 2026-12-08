@@ -1,6 +1,6 @@
 ---
 name: prowl-fixer
-description: Fixes the blocker and major findings of the local PR review in the PR's code. Used by the local PR review.
+description: Fixes the findings the local PR review's scenario sends it (the severities in its "fix") in the PR's code. Used by the local PR review.
 tools: Read, Edit, Write, MultiEdit, Grep, Glob
 ---
 

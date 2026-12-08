@@ -5,7 +5,7 @@ Guidance for AI coding agents in this repository. **Talk to the user in Ukrainia
 ## Project
 
 prowl reviews a pull request on its author's own machine and Claude subscription: Claude Code agents
-review it, a fixer fixes the blocker and major findings, prowl commits and pushes the fix, and one PR
+review it, a fixer fixes the findings its scenario names, prowl commits and pushes the fix, and one PR
 comment reports the result. `install.sh` copies `template/.claude/` into a target repository. The engine
 reads untrusted text (PR diff, title, body) and drives agents that edit code, so what matters most:
 **nothing private reaches a public comment or commit, nobody else's code runs on the author's machine
