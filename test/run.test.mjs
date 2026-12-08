@@ -390,6 +390,90 @@ describe('worktreeFiles: local secrets for the checks', () => {
   });
 });
 
+describe('hooks of a relative core.hooksPath (husky): the fix commit runs them like your own commits', () => {
+  // Hooks under .githooks/ that are not committed: the worktree of the PR head has no such directory.
+  const relativeHook = (p, name, body) => {
+    git(p.work, 'config', 'core.hooksPath', '.githooks');
+    const file = path.join(p.work, '.githooks', name);
+    write(file, `#!/bin/sh\n${body}\n`);
+    fs.chmodSync(file, 0o755);
+  };
+
+  it('runs the pre-commit hook of your checkout in the worktree, and commits what it changed', (t) => {
+    const p = project(t);
+    const marker = path.join(p.base, 'pre-commit-ran');
+    relativeHook(p, 'pre-commit', `pwd > '${marker}'\necho formatted >> app.txt && git add app.txt`);
+    p.script(oneFix());
+
+    ok(p.run(FG));
+
+    assert.ok(fs.existsSync(marker), 'the hook ran');
+    assert.notEqual(fs.readFileSync(marker, 'utf8').trim(), p.work, 'in the worktree, not your checkout');
+    assert.equal(git(p.origin, 'show', `${p.originHead()}:app.txt`), 'one\nTWO\nformatted');
+  });
+
+  it('a failing hook stops the commit: nothing is pushed', (t) => {
+    const p = project(t);
+    relativeHook(p, 'pre-commit', 'echo lint failed >&2; exit 1');
+    p.script(oneFix());
+
+    ok(p.run(FG));
+
+    assert.equal(p.originHead(), p.head);
+    assert.match(comment(p), /git commit failed \(a pre-commit hook\?\): lint failed/);
+  });
+
+  it('runs no hook in a --trust run', (t) => {
+    const p = project(t);
+    const marker = path.join(p.base, 'pre-commit-ran');
+    relativeHook(p, 'pre-commit', `touch '${marker}'`);
+    p.gh({ pr: { author: { login: 'stranger' } } });
+    p.script(oneFix());
+
+    ok(p.run([...FG, '--trust']));
+
+    assert.ok(!fs.existsSync(marker));
+  });
+});
+
+describe('worktreeLinks: big local directories (node_modules) for the checks and hooks', () => {
+  it('are linked for the fix only, denied to agents, and never committed', (t) => {
+    const p = project(t);
+    write(path.join(p.work, 'deps', 'tool.sh'), 'echo tool\n');
+    const marker = path.join(p.base, 'hook-saw-deps');
+    git(p.work, 'config', 'core.hooksPath', '.githooks');
+    write(path.join(p.work, '.githooks', 'pre-commit'), `#!/bin/sh\ntest -f deps/tool.sh && touch '${marker}'\n`);
+    fs.chmodSync(path.join(p.work, '.githooks', 'pre-commit'), 0o755);
+    p.config({ checks: ['test -f deps/tool.sh'] }, { worktreeLinks: ['deps'] });
+    p.script({
+      'rev-a': [{ ...verdict([finding()]), probe: ['deps/tool.sh'] }, { ...verdict([]), probe: ['deps/tool.sh'] }],
+      fixer: [{ edits: { 'app.txt': 'one\nTWO\n' }, ...fixed(['r1.1']), probe: ['deps/tool.sh'] }],
+    });
+
+    ok(p.run(FG));
+
+    const [r1, r2] = p.calls('rev-a');
+    const [f1] = p.calls('fixer');
+    assert.equal(r1.probe['deps/tool.sh'], false, 'no reviewer sees it');
+    assert.equal(f1.probe['deps/tool.sh'], true);
+    assert.equal(r2.probe['deps/tool.sh'], false, 'removed again before the next review');
+    assert.ok(fs.existsSync(marker), 'the commit hook saw it');
+    for (const c of [r1, f1]) assert.match(opt(c.argv, '--disallowedTools'), /Edit\(\.\/deps\/\*\*\)/);
+    assert.deepEqual(p.changedIn(p.originHead()), ['app.txt']);
+    assert.ok(fs.existsSync(path.join(p.work, 'deps', 'tool.sh')), 'your directory is left as it was');
+  });
+
+  it('notes a missing one instead of failing', (t) => {
+    const p = project(t);
+    p.config({}, { worktreeLinks: ['node_modules'] });
+    p.script({ 'rev-a': [verdict([])] });
+
+    ok(p.run(FG));
+
+    assert.match(comment(p), /worktreeLinks not found in this checkout or the main one: `node_modules`/);
+  });
+});
+
 describe('--trust: someone else\'s PR is read, not run', () => {
   it('builds, hooks and pushes nothing, and leaves the fix on a local branch', (t) => {
     const p = project(t);

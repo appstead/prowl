@@ -129,6 +129,7 @@ cd /шлях/до/prowl
 | `github.account` | `""` | акаунт `gh` для цього репо (див. 3.1) |
 | `repos` | немає (усі репо) | лише для спільної теки (2.1): список `"owner/name"`, які ревюяться. Решта пропускається. `[]` вимикає ревю всюди |
 | `worktreeFiles` | `[]` | незакомічені файли, без яких не запускаються перевірки, напр. `["local.properties"]`, `[".env.test"]`. Вони копіюються в робочу копію ревю і **ніколи не комітяться** |
+| `worktreeLinks` | `[]` | незакомічені **теки**, без яких не працюють перевірки чи git-хуки коміту, напр. `["node_modules", "backend/node_modules"]`. Вони не копіюються, а підключаються посиланням (symlink) на час фіксу. Агентам вони недоступні, і вони **ніколи не комітяться** |
 | `secretFiles` | `[".env", ".env.local", "keystore.properties"]` | файли `ключ=значення` з секретами. Значення ключів, схожих на секрет (`password`, `token`, `secret`, `apiKey`…), з них і з `worktreeFiles` **вирізаються** з коментаря як `[redacted]` |
 | `agents.<ім'я>.model` | opus для `prowl-reviewer`, sonnet для решти | модель агента: `opus`, `sonnet`, `haiku` або повний ID |
 | `agents.<ім'я>.effort` | `high` / `medium` | `low`, `medium`, `high`, `xhigh`, `max` |
@@ -341,7 +342,7 @@ Fixes pushed to `feat/x`: `a1b2c3d` (run `git pull` on your branch).
   злиття і дедуплікація знахідок → підрахунок blocker/major/minor
   у межах `until`?               → стоп ✅
   це останній раунд?             → стоп ⚠️
-  знахідки рівнів з `fix` → фіксер → checks (до checkAttempts спроб) → git commit → git push
+  знахідки рівнів з `fix` → фіксер → checks (до checkAttempts спроб) → git commit (з вашими git-хуками) → git push
 раунд N+1 …
 коментар у PR, сповіщення
 ```
@@ -359,6 +360,10 @@ Fixes pushed to `feat/x`: `a1b2c3d` (run `git pull` on your branch).
   **до** перевірок і згадується в Notes, тож `checks` проганяються саме на тому, що буде закомічено.
 - Чого prowl **не** ізолює: команди з `checks` виконують код PR і фіксу як звичайний процес. Для свого PR це те саме,
   що запустити тести самому. У прогоні з `--trust` вони не запускаються взагалі.
+- Коміт фіксу проходить через ваші git-хуки, як і ваші власні коміти. Відносний `core.hooksPath` (husky:
+  `.husky/_`) береться з вашої робочої копії, бо в робочій копії ревю цієї згенерованої теки немає. Якщо хуку
+  потрібні `node_modules`, додайте їх у `worktreeLinks`. Хук, що впав, зупиняє коміт (❌ commit failed), і нічого
+  не пушиться. У прогоні з `--trust` хуки не запускаються.
 - Фіксер не може комітити й пушити. Зміни в `.claude/`, `CLAUDE.md`, `.mcp.json`, git-хуках, `.github/workflows/`,
   `.vscode/` і обгортках збірки (`gradlew`, `gradle/wrapper/`, `mvnw`) **не комітяться** і згадуються в Notes.
 - У прогоні з `--trust` фікс не збирається, не тестується і не пушиться: тести виконали б будь-який код, який
@@ -390,6 +395,7 @@ Fixes pushed to `feat/x`: `a1b2c3d` (run `git pull` on your branch).
 | ❌ checks red | тести падали й після фіксу. Вивід є в Notes коментаря. Нічого не закомічено |
 | ❌ push failed | ви запушили в гілку, поки йшло ревю. Фікс лежить у `prowl/pr-<N>` → `git cherry-pick` або `gh prowl` |
 | Тести не запускаються в робочій копії ревю | бракує незакоміченого файлу (`local.properties`, `.env`) → додайте його в `worktreeFiles` |
+| ❌ commit failed: `… command not found` чи `Cannot find module` | git-хуку коміту бракує залежностей → додайте `node_modules` (і `<пакет>/node_modules`) у `worktreeLinks` |
 | Агент «висить» | після `agentTimeoutMin` хвилин його буде зупинено. Знизьте цей ліміт або `effort` |
 | Хочу бачити, що саме відповів агент | `.git/prowl/pr-<N>/rN/<агент>.json` |
 
