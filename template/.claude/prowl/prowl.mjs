@@ -182,6 +182,9 @@ function findCheckout(pr) {
     .map((e) => path.join(parent, e.name))
     .filter((d) => originOf(d) === want);
   if (found.length === 1) return found[0];
+  // Next to the clone named after the repository there may be more clones of it for other branches.
+  const named = found.filter((d) => path.basename(d).toLowerCase() === want.split('/')[1]);
+  if (named.length === 1) return named[0];
   if (found.length > 1) die(`more than one checkout of ${want} in ${parent} (${found.map((d) => path.basename(d)).join(', ')}): run prowl from the one to use`);
   return die(`no checkout of ${want} in ${parent}: clone it there, or run prowl from its checkout`);
 }
@@ -445,8 +448,10 @@ class Review {
       if (path.isAbsolute(f) || parts.includes('..')) die(`worktreeFiles entry ${f} must be a path inside the repository`);
     }
     // Untracked directories the fix's checks and commit hooks need (node_modules): linked, not copied, as they are big.
-    this.links = (this.cfg.worktreeLinks ?? []).filter((f) => this.localFile(f));
-    const unlinked = (this.cfg.worktreeLinks ?? []).filter((f) => !this.localFile(f));
+    // A pattern (**/node_modules) is what one config shared by many repositories needs: it may match nothing.
+    const literal = (this.cfg.worktreeLinks ?? []).filter((f) => !/[*?]/.test(f));
+    this.links = [...new Set([...literal.filter((f) => this.localFile(f)), ...(this.cfg.worktreeLinks ?? []).filter((f) => /[*?]/.test(f)).flatMap((g) => this.untrackedDirs(g))])];
+    const unlinked = literal.filter((f) => !this.localFile(f));
     if (unlinked.length) this.notes.push(`worktreeLinks not found in this checkout or the main one: ${unlinked.map((f) => `\`${f}\``).join(', ')}; checks and hooks that need them will fail.`);
     for (const f of this.links) {
       const parts = path.normalize(f).split(path.sep);
@@ -586,6 +591,23 @@ class Review {
       fs.mkdirSync(path.dirname(path.join(this.wt, f)), { recursive: true });
       fs.cpSync(this.localFile(f), path.join(this.wt, f), { recursive: true });
     }
+  }
+
+  // Directories of your checkout that match a glob (** any depth, * within a name) and hold no tracked file.
+  untrackedDirs(glob) {
+    const re = new RegExp(`^${glob.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*\*\//g, '\0').replace(/\*\*/g, '.*').replace(/\*/g, '[^/]*').replace(/\?/g, '[^/]').replaceAll('\0', '(?:.*/)?')}$`);
+    const found = [];
+    const walk = (rel) => {
+      for (const e of fs.readdirSync(path.join(this.repoRoot, rel), { withFileTypes: true })) {
+        if (!e.isDirectory() || e.name === '.git') continue;
+        const r = rel ? `${rel}/${e.name}` : e.name;
+        if (re.test(r)) found.push(r);
+        // Not into a match, nor into node_modules: their insides are not linked on their own, and there are many.
+        else if (e.name !== 'node_modules') walk(r);
+      }
+    };
+    walk('');
+    return found.filter((r) => !this.git('ls-files', '--', r).stdout.trim()).sort();
   }
 
   linkDirs() {

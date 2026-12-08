@@ -463,6 +463,42 @@ describe('worktreeLinks: big local directories (node_modules) for the checks and
     assert.ok(fs.existsSync(path.join(p.work, 'deps', 'tool.sh')), 'your directory is left as it was');
   });
 
+  it('a pattern links every untracked match at any depth, and notes nothing when none matches', (t) => {
+    const p = project(t);
+    write(path.join(p.work, 'node_modules', 'a.js'), '');
+    write(path.join(p.work, 'pkg', 'deep', 'node_modules', 'b.js'), '');
+    write(path.join(p.work, 'node_modules', 'inner', 'node_modules', 'c.js'), '');
+    p.config({}, { worktreeLinks: ['**/node_modules', '**/nothing_here'] });
+    const probes = ['node_modules/a.js', 'pkg/deep/node_modules/b.js'];
+    p.script({ 'rev-a': [verdict([finding()]), verdict([])], fixer: [{ edits: { 'app.txt': 'one\nTWO\n' }, ...fixed(['r1.1']), probe: probes }] });
+
+    ok(p.run(FG));
+
+    const [f1] = p.calls('fixer');
+    for (const x of probes) assert.equal(f1.probe[x], true, x);
+    const denied = opt(f1.argv, '--disallowedTools');
+    assert.match(denied, /Edit\(\.\/pkg\/deep\/node_modules\/\*\*\)/);
+    assert.doesNotMatch(denied, /inner/, 'not the node_modules inside a linked one');
+    assert.doesNotMatch(comment(p), /worktreeLinks not found/);
+    assert.deepEqual(p.changedIn(p.originHead()), ['app.txt']);
+  });
+
+  it('a pattern never links over a directory the PR tracks', (t) => {
+    const p = project(t);
+    write(path.join(p.work, 'vendor', 'node_modules', 'kept.js'), '');
+    git(p.work, 'add', 'vendor');
+    git(p.work, 'commit', '-qm', 'vendor');
+    git(p.work, 'push', '-q', 'origin', 'feat/x');
+    p.gh({ pr: { headRefOid: git(p.work, 'rev-parse', 'HEAD') } });
+    p.config({}, { worktreeLinks: ['**/node_modules'] });
+    p.script({ 'rev-a': [verdict([finding()]), verdict([])], fixer: [{ edits: { 'app.txt': 'one\nTWO\n' }, ...fixed(['r1.1']) }] });
+
+    ok(p.run(FG));
+
+    assert.doesNotMatch(opt(p.calls('fixer')[0].argv, '--disallowedTools') ?? '', /vendor/);
+    assert.match(comment(p), /Passed/);
+  });
+
   it('notes a missing one instead of failing', (t) => {
     const p = project(t);
     p.config({}, { worktreeLinks: ['node_modules'] });
@@ -800,6 +836,20 @@ describe('a PR link run from anywhere: the review runs in the clone next to the 
     assert.equal(p.calls('rev-a')[0].cwd.startsWith(p.tmp), true, 'reviewed in a worktree');
     assert.match(comment(p), /Passed/);
     assert.ok(fs.readdirSync(p.stateDir).some((f) => f.startsWith('done-')), 'its state is in that clone');
+  });
+
+  it('of several clones of the repository, picks the one named after it', (t) => {
+    const { p, run } = linked(t);
+    fs.renameSync(p.work, path.join(p.base, 'r'));
+    git(p.base, 'clone', '-q', p.origin, path.join(p.base, 'r-other-branch'));
+    git(path.join(p.base, 'r-other-branch'), 'remote', 'set-url', 'origin', 'https://github.com/o/r.git');
+    p.script({ 'rev-a': [verdict([])] });
+
+    const res = run(p.home);
+
+    ok(res);
+    assert.ok(fs.existsSync(path.join(p.base, 'r', '.git', 'prowl', 'pr-7')), 'reviewed in the clone named r');
+    assert.ok(!fs.existsSync(path.join(p.base, 'r-other-branch', '.git', 'prowl')));
   });
 
   it('stops when no sibling is a clone of the link\'s repository', (t) => {
