@@ -344,7 +344,20 @@ It holds prowl's agents (their `.claude/agents/prowl-*.md` as they are, with the
 each scenario as `prowl-<scenario>` (the fixer and the reviewers in a Loop with the scenario's `rounds`, `until` and
 `fix`; reviewers at once when `parallel`; `scenario.md` as each step's instructions; `push` and `post` as pushing
 and posting without asking), and a plugin manifest: what it needs of Claudestrator, and that a new pull request starts
-`prowl-<defaultScenario>`. `checks` stay prowl's own: in Claudestrator a repo's checks are its `gates`.
+`prowl-<defaultScenario>`. `checks` stay prowl's own: in Claudestrator a repo's checks are its `gates`. Nor does
+the library carry `worktreeFiles`, `worktreeLinks` and `worktreeSetup`: a library holds no repos. Claudestrator's
+`worktree` of the repo in the project's `.claudestrator/config.yaml` does that job: `copy` for `worktreeFiles` (files
+git ignores), and `setup` for `worktreeSetup` and for what prowl links (`npm ci` instead of `node_modules`):
+
+```yaml
+repos:
+  api:
+    gates:
+      - { name: test, cmd: npm test }
+    worktree:
+      copy: [.env.test]
+      setup: [npm ci]
+```
 
 To use it, list it in the project's `.claudestrator/config.yaml`:
 
