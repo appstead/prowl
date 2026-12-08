@@ -823,7 +823,8 @@ class Review {
     // loaded, not the PR's .claude/settings*.json and .mcp.json, and not your own: your global allow rules
     // (WebFetch, Bash(curl:*)…) must not reach an agent that reads the PR's text. --tools is the whole tool set.
     const builtIn = [...new Set(tools.map((t) => t.replace(/\(.*$/, '')))];
-    const argv = ['-p', '--append-system-prompt', def.prompt, '--output-format', 'json', '--json-schema', JSON.stringify(schema),
+    // stream-json: each step arrives as it happens (showStep); the last event is the same result `json` gives.
+    const argv = ['-p', '--append-system-prompt', def.prompt, '--output-format', 'stream-json', '--verbose', '--json-schema', JSON.stringify(schema),
       '--setting-sources', '', '--strict-mcp-config', '--tools', builtIn.join(','),
       '--permission-mode', 'dontAsk', '--allowedTools', tools.join(','),
       ...(this.local.length ? ['--disallowedTools', this.local.flatMap((f) => ['Read', 'Grep', 'Edit', 'Write', 'MultiEdit'].flatMap((t) => [`${t}(./${f})`, ...((this.links ?? []).includes(f) ? [`${t}(./${f}/**)`] : [])])).join(',')] : []), '--no-session-persistence',
@@ -839,11 +840,17 @@ class Review {
         const child = spawn(this.claudeBin, argv, { cwd: this.wt, env: { ...env, PROWL_RUNNING: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' }, stdio: ['pipe', 'pipe', 'pipe'] });
         let stdout = '';
         let stderr = '';
+        let line = '';
         const timer = setTimeout(() => child.kill('SIGTERM'), timeoutMs);
         // Decoded as a stream: a multi-byte character split across two chunks stays whole.
         child.stdout.setEncoding('utf8');
         child.stderr.setEncoding('utf8');
-        child.stdout.on('data', (d) => (stdout += d));
+        child.stdout.on('data', (d) => {
+          stdout += d;
+          const lines = (line + d).split('\n');
+          line = lines.pop();
+          for (const l of lines) this.showStep(agent, l);
+        });
         child.stderr.on('data', (d) => (stderr += d));
         // A failed spawn (ENOENT) or a claude that exits before reading stdin (EPIPE) is a failed attempt, not a crash
         // that skips the cleanup of the worktree.
@@ -860,11 +867,15 @@ class Review {
         });
         child.stdin.end(prompt);
       });
-      fs.writeFileSync(out, res.stdout || res.stderr);
-      let j = null;
-      try {
-        j = JSON.parse(res.stdout);
-      } catch {}
+      fs.writeFileSync(out.replace(/\.json$/, '.events.jsonl'), res.stdout);
+      const j = res.stdout.split('\n').map((l) => {
+        try {
+          return JSON.parse(l);
+        } catch {
+          return null;
+        }
+      }).findLast((e) => e?.type === 'result') ?? null;
+      fs.writeFileSync(out, j ? JSON.stringify(j, null, 2) : res.stdout || res.stderr);
       const secs = Math.round((Date.now() - started) / 1000);
       if (j && !j.is_error && j.structured_output) {
         log(`${agent}: done in ${secs}s${j.total_cost_usd ? `, $${j.total_cost_usd.toFixed(2)}` : ''}`);
@@ -875,6 +886,25 @@ class Review {
       const error = j ? `${kind}: ${oneLine(j.result).slice(0, 300)}` : `exit ${res.code}: ${oneLine(tail(res.stderr, 5)).slice(0, 300)}`;
       log(`${agent}: attempt ${attempt} failed after ${secs}s (${error})`);
       if (attempt === 2) return { ok: false, agent, error };
+    }
+  }
+
+  // One line per step of a session (a tool call, a thought, a reply) in the terminal of a --fg run or in its log.
+  // Only a tool's target is shown, never what it writes, and the line goes through redact() like a comment.
+  showStep(agent, line) {
+    let e = null;
+    try {
+      e = JSON.parse(line);
+    } catch {
+      return;
+    }
+    if (e?.type !== 'assistant') return;
+    for (const c of e.message?.content ?? []) {
+      const i = c.input ?? {};
+      const what = c.type === 'tool_use'
+        ? c.name === 'StructuredOutput' ? '⏺ answers' : `⏺ ${c.name}(${[i.file_path, i.pattern && JSON.stringify(i.pattern), i.path, i.command].filter(Boolean).join(', ')})`
+        : c.type === 'text' ? `⏺ ${oneLine(c.text)}` : c.type === 'thinking' ? `✻ ${oneLine(c.thinking)}` : '';
+      if (what.length > 2) process.stderr.write(`  ${agent} ${this.redact(what).replaceAll('<worktree>/', '').slice(0, 160)}\n`);
     }
   }
 

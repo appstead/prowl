@@ -872,3 +872,37 @@ describe('a PR link run from anywhere: the review runs in the clone next to the 
     assert.match(res.stderr, /not inside a git repository/);
   });
 });
+
+describe('live steps: what an agent does shows while it works', () => {
+  it('prints each tool call, thought and reply, keeps the stream, and the answer file holds the result', (t) => {
+    const p = project(t);
+    p.script({
+      'rev-a': [{
+        ...verdict([]),
+        events: [
+          { type: 'thinking', thinking: 'Is the second\nline right?' },
+          { type: 'tool_use', name: 'Read', input: { file_path: '{{cwd}}/app.txt' } },
+          { type: 'tool_use', name: 'Grep', input: { pattern: 'two', path: '{{cwd}}' } },
+          { type: 'text', text: 'Looks fine.' },
+          { type: 'tool_use', name: 'StructuredOutput', input: { summary: 'ok', findings: [] } },
+        ],
+      }],
+    });
+
+    const res = p.run(FG);
+
+    ok(res);
+    const shown = res.stderr.split('\n').filter((l) => l.startsWith('  rev-a '));
+    assert.deepEqual(shown, [
+      '  rev-a ✻ Is the second line right?',
+      '  rev-a ⏺ Read(app.txt)',
+      '  rev-a ⏺ Grep("two", <worktree>)',
+      '  rev-a ⏺ Looks fine.',
+      '  rev-a ⏺ answers',
+    ]);
+    const r1 = path.join(p.stateDir, 'r1');
+    assert.equal(JSON.parse(fs.readFileSync(path.join(r1, 'rev-a.json'), 'utf8')).type, 'result');
+    assert.equal(fs.readFileSync(path.join(r1, 'rev-a.events.jsonl'), 'utf8').trim().split('\n').length, 7);
+    assert.doesNotMatch(res.stderr, new RegExp(p.tmp.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), 'no local paths');
+  });
+});
