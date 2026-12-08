@@ -896,7 +896,7 @@ describe('live steps: what an agent does shows while it works', () => {
     assert.deepEqual(shown, [
       '  rev-a ✻ Is the second line right?',
       '  rev-a ⏺ Read(app.txt)',
-      '  rev-a ⏺ Grep("two", <worktree>)',
+      '  rev-a ⏺ Grep("two", .)',
       '  rev-a ⏺ Looks fine.',
       '  rev-a ⏺ answers',
     ]);
@@ -904,5 +904,35 @@ describe('live steps: what an agent does shows while it works', () => {
     assert.equal(JSON.parse(fs.readFileSync(path.join(r1, 'rev-a.json'), 'utf8')).type, 'result');
     assert.equal(fs.readFileSync(path.join(r1, 'rev-a.events.jsonl'), 'utf8').trim().split('\n').length, 7);
     assert.doesNotMatch(res.stderr, new RegExp(p.tmp.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), 'no local paths');
+  });
+});
+
+describe('colours: for a person at a terminal, never in review.log', () => {
+  const step = {
+    ...verdict([]),
+    limits: { five_hour: { utilization: 0.37 }, seven_day: { utilization: 0.86 } },
+    events: [{ type: 'tool_use', name: 'Read', input: { file_path: '{{cwd}}/app.txt' } }],
+  };
+
+  it('paints the steps and puts the subscription limits on the done line with FORCE_COLOR', (t) => {
+    const p = project(t);
+    p.script({ 'rev-a': [step] });
+
+    const res = p.run(FG, { FORCE_COLOR: '1' });
+
+    ok(res);
+    assert.ok(res.stderr.includes('\x1b[32m⏺\x1b[0m \x1b[1mRead\x1b[0m'), res.stderr);
+    assert.ok(res.stderr.includes('limits 5h 37% · 7d 86%'), 'plain numbers on the done line');
+  });
+
+  it('writes plain text when the output is not a terminal', (t) => {
+    const p = project(t);
+    p.script({ 'rev-a': [step] });
+
+    const res = p.run(FG);
+
+    ok(res);
+    assert.ok(!res.stderr.includes('\x1b['), 'no escape codes');
+    assert.match(res.stderr, /rev-a: done in \d+s, \$0\.01, limits 5h 37% · 7d 86%/);
   });
 });

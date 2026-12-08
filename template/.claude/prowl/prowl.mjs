@@ -88,7 +88,61 @@ const FIXER_TOOLS = [...REVIEWER_TOOLS, 'Edit(./**)', 'Write(./**)', 'MultiEdit(
 
 // ---- small helpers ----------------------------------------------------------------------------------------------
 const stamp = () => new Date().toTimeString().slice(0, 8);
-const log = (msg) => process.stderr.write(`[prowl ${stamp()}] ${msg}\n`);
+const log = (msg) => say(`${C.dim(`[prowl ${stamp()}]`)} ${msg.startsWith('ERROR:') ? C.red(msg) : msg}\n`);
+
+// ---- terminal ---------------------------------------------------------------------------------------------------
+// Colour and a status line only for a person at a terminal (a --fg run); review.log gets plain lines.
+const TTY = Boolean(process.env.FORCE_COLOR) || (Boolean(process.stderr.isTTY) && !process.env.NO_COLOR && process.env.TERM !== 'dumb');
+const paint = (code) => (t) => (TTY ? `\x1b[${code}m${t}\x1b[0m` : String(t));
+const C = { dim: paint('2'), bold: paint('1'), italic: paint('2;3'), red: paint('31'), green: paint('32'), yellow: paint('33'), magenta: paint('35'), cyan: paint('36') };
+// The running sessions and the subscription limits their streams last reported, for the status line.
+const live = { sessions: new Map(), limits: null, timer: null, shown: false };
+const kTokens = (n) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
+const pct = (u) => {
+  const v = Math.round(u * 100);
+  return (v < 50 ? C.green : v < 80 ? C.yellow : C.red)(`${v}%`);
+};
+const limitsText = () => (live.limits ? ['five_hour', 'seven_day'].filter((k) => live.limits[k]).map((k) => `${k === 'five_hour' ? '5h' : '7d'} ${pct(live.limits[k].utilization)}`).join(' · ') : '');
+const elapsed = (ms) => {
+  const s = Math.floor(ms / 1000);
+  return s >= 60 ? `${Math.floor(s / 60)}m${String(s % 60).padStart(2, '0')}s` : `${s}s`;
+};
+const visible = (t) => t.replace(/\x1b\[[0-9;]*m/g, '');
+function statusLine() {
+  const parts = [...live.sessions.values()].map((x) => [C.cyan(x.agent), [x.model, x.effort].filter(Boolean).join(' '), elapsed(Date.now() - x.started), `${x.tools} tool${x.tools === 1 ? '' : 's'}`, x.ctx ? `ctx ${kTokens(x.ctx)}` : ''].filter(Boolean).join(C.dim(' · ')));
+  const line = `${C.dim('  ⎿ ')}${[...parts, limitsText()].filter(Boolean).join(C.dim('  │  '))}`;
+  const width = (process.stderr.columns || 120) - 1;
+  // A line wider than the terminal wraps, and \r would then clear only its last row.
+  return visible(line).length > width ? `${visible(line).slice(0, width - 1)}…` : line;
+}
+function clearStatus() {
+  if (live.shown) process.stderr.write('\r\x1b[2K');
+  live.shown = false;
+}
+function drawStatus() {
+  if (!TTY || !process.stderr.isTTY || !live.sessions.size) return;
+  process.stderr.write(statusLine());
+  live.shown = true;
+}
+// Every line of output goes through here, so the status line stays the last line of the terminal.
+function say(text) {
+  clearStatus();
+  process.stderr.write(text);
+  drawStatus();
+}
+function sessionStarted(key, info) {
+  live.sessions.set(key, { ...info, started: Date.now(), tools: 0, ctx: 0 });
+  if (TTY && process.stderr.isTTY && !live.timer) live.timer = setInterval(() => say(''), 1000).unref();
+  say('');
+}
+function sessionEnded(key) {
+  live.sessions.delete(key);
+  if (!live.sessions.size && live.timer) {
+    clearInterval(live.timer);
+    live.timer = null;
+  }
+  say('');
+}
 class Stop extends Error {}
 const die = (msg) => {
   throw new Stop(msg);
@@ -849,7 +903,7 @@ class Review {
           stdout += d;
           const lines = (line + d).split('\n');
           line = lines.pop();
-          for (const l of lines) this.showStep(agent, l);
+          for (const l of lines) this.showStep(agent, l, live.sessions.get(child));
         });
         child.stderr.on('data', (d) => (stderr += d));
         // A failed spawn (ENOENT) or a claude that exits before reading stdin (EPIPE) is a failed attempt, not a crash
@@ -860,7 +914,9 @@ class Review {
         });
         child.stdin.on('error', () => {});
         (this.children ??= new Set()).add(child);
+        sessionStarted(child, { agent, model: o.model, effort: o.effort });
         child.on('close', (code) => {
+          sessionEnded(child);
           clearTimeout(timer);
           this.children.delete(child);
           resolve({ code, stdout, stderr });
@@ -878,7 +934,8 @@ class Review {
       fs.writeFileSync(out, j ? JSON.stringify(j, null, 2) : res.stdout || res.stderr);
       const secs = Math.round((Date.now() - started) / 1000);
       if (j && !j.is_error && j.structured_output) {
-        log(`${agent}: done in ${secs}s${j.total_cost_usd ? `, $${j.total_cost_usd.toFixed(2)}` : ''}`);
+        const limits = visible(limitsText());
+        log(`${agent}: ${C.green('done')} in ${elapsed(secs * 1000)}${j.total_cost_usd ? `, $${j.total_cost_usd.toFixed(2)}` : ''}${limits ? `, limits ${limits}` : ''}`);
         return { ok: true, agent, value: j.structured_output, cost: j.total_cost_usd ?? 0 };
       }
       // A refused session (usage limit, auth) still reports subtype "success": is_error tells it apart.
@@ -889,22 +946,35 @@ class Review {
     }
   }
 
-  // One line per step of a session (a tool call, a thought, a reply) in the terminal of a --fg run or in its log.
-  // Only a tool's target is shown, never what it writes, and the line goes through redact() like a comment.
-  showStep(agent, line) {
+  // One line per step of a session (a tool call, a thought, a reply) in the terminal of a --fg run or in its log,
+  // and the numbers of the status line. Only a tool's target is shown, never what it writes, and the text goes
+  // through redact() like a comment.
+  showStep(agent, line, st) {
     let e = null;
     try {
       e = JSON.parse(line);
     } catch {
       return;
     }
+    if (e?.type === 'rate_limit_event') live.limits = e.rate_limit_info?.unifiedWindows ?? live.limits;
+    if (e?.type === 'system' && e.model && st) st.model = e.model.replace(/^claude-/, '');
     if (e?.type !== 'assistant') return;
+    const u = e.message?.usage;
+    if (u && st) st.ctx = (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
+    // prowl's private directory (the diff) and the worktree are left out: the paths are long and say nothing.
+    const swaps = [...(this.wt ? [[`${this.wt}/`, ''], [this.wt, '.']] : []), ...(this.tmpBase ? [[`${this.tmpBase}/`, '']] : [])];
+    const clean = (t) => this.redact(swaps.reduce((x, [from, to]) => x.replaceAll(from, to), String(t)));
     for (const c of e.message?.content ?? []) {
       const i = c.input ?? {};
-      const what = c.type === 'tool_use'
-        ? c.name === 'StructuredOutput' ? '⏺ answers' : `⏺ ${c.name}(${[i.file_path, i.pattern && JSON.stringify(i.pattern), i.path, i.command].filter(Boolean).join(', ')})`
-        : c.type === 'text' ? `⏺ ${oneLine(c.text)}` : c.type === 'thinking' ? `✻ ${oneLine(c.thinking)}` : '';
-      if (what.length > 2) process.stderr.write(`  ${agent} ${this.redact(what).replaceAll('<worktree>/', '').slice(0, 160)}\n`);
+      let shown = '';
+      if (c.type === 'tool_use' && c.name === 'StructuredOutput') shown = C.magenta('⏺ answers');
+      else if (c.type === 'tool_use') {
+        if (st) st.tools++;
+        const arg = clean([i.file_path, i.pattern && JSON.stringify(i.pattern), i.path, i.command].filter(Boolean).join(', ')).slice(0, 140);
+        shown = `${C.green('⏺')} ${C.bold(c.name)}${C.dim('(')}${arg}${C.dim(')')}`;
+      } else if (c.type === 'text' && oneLine(c.text)) shown = `⏺ ${clean(oneLine(c.text)).slice(0, 160)}`;
+      else if (c.type === 'thinking' && oneLine(c.thinking)) shown = C.italic(`✻ ${clean(oneLine(c.thinking)).slice(0, 160)}`);
+      if (shown) say(`  ${C.cyan(agent)} ${shown}\n`);
     }
   }
 

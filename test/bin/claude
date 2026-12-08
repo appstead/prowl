@@ -46,7 +46,10 @@ process.stdin.on('end', async () => {
     total_cost_usd: step.cost ?? 0.01, ...(step.isError ? {} : { structured_output: fill(step.output) }),
   });
   // --output-format stream-json: an init event, the steps of step.events as assistant messages, then the result.
-  const steps = (step.events ?? []).map((ev) => JSON.stringify({ type: 'assistant', message: { content: [fill(ev)] } }));
+  const steps = [
+    ...(step.limits ? [JSON.stringify({ type: 'rate_limit_event', rate_limit_info: { unifiedWindows: step.limits } })] : []),
+    ...(step.events ?? []).map((ev) => JSON.stringify({ type: 'assistant', message: { content: [fill(ev)], usage: { input_tokens: 2, cache_read_input_tokens: 48000, cache_creation_input_tokens: 200 } } })),
+  ];
   if (step.raw !== undefined) process.stdout.write(step.raw);
   else if (step.exit) process.stderr.write(step.stderr ?? 'claude failed');
   else if (opt('--output-format') === 'stream-json') process.stdout.write([JSON.stringify({ type: 'system', subtype: 'init' }), ...steps, result].join('\n') + '\n');
