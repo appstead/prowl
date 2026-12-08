@@ -366,6 +366,9 @@ libraries:
   - ../.claude/prowl.yaml
 ```
 
+Or, in its dashboard (Claudestrator 0.31 and later), **Plugins → Add plugin…** and pick `.claude/prowl.yaml` (in a shared
+install, its folder), then *This project* or *All my projects*.
+
 Claudestrator asks you once to approve its pushing and posting without asking (a project's config may not loosen
 that by itself). Then, when the `claudestrator` command is on `PATH` and the project's Claudestrator has prowl's
 scenario, named `prowl-<scenario>` (`prowl-review-fix` for `review-fix`),
