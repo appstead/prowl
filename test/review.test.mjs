@@ -391,7 +391,8 @@ describe('claude: one agent session', () => {
     assert.equal(opt(c.argv, '--tools'), 'Read,Grep,Glob');
     assert.equal(opt(c.argv, '--allowedTools'), 'Read(./**),Grep(./**),Glob(./**),Read(//tmp/x/review/**)');
     assert.equal(opt(c.argv, '--permission-mode'), 'dontAsk');
-    assert.equal(opt(c.argv, '--output-format'), 'json');
+    assert.equal(opt(c.argv, '--output-format'), 'stream-json');
+    assert.ok(c.argv.includes('--verbose'), 'stream-json in print mode needs --verbose');
     assert.deepEqual(JSON.parse(opt(c.argv, '--json-schema')), { type: 'object' });
     assert.ok(!c.argv.includes('--disallowedTools'));
     assert.ok(!c.argv.includes('--agent'), '--agent drops structured output');
@@ -447,7 +448,7 @@ describe('claude: one agent session', () => {
     ['a crash', { exit: 1, stderr: 'Segfault\nin the CLI' }, /^exit 1: Segfault in the CLI$/],
     ['a refused session (usage limit)', { isError: true, result: "You've hit your limit" }, /^error: You've hit your limit$/],
     ['an answer without structured output', { output: null }, /^no structured output: /],
-    ['a session over its budget', { subtype: 'error_max_budget_usd', isError: false, output: null, raw: JSON.stringify({ subtype: 'error_max_budget_usd', result: 'budget' }) }, /^error_max_budget_usd: budget$/],
+    ['a session over its budget', { subtype: 'error_max_budget_usd', isError: false, output: null, raw: JSON.stringify({ type: 'result', subtype: 'error_max_budget_usd', result: 'budget' }) }, /^error_max_budget_usd: budget$/],
     ['output that is not JSON', { raw: 'not json' }, /^exit 0: $/],
   ]) {
     it(`reports ${what} as a failed session, not a crash`, async (t) => {

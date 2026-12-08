@@ -296,6 +296,18 @@ gh prowl 42 --fg
 node .claude/prowl/prowl.mjs 42 --fg               # the same without the alias
 ```
 - The output goes to the terminal, not to `review.log`. The terminal is busy until the review ends.
+- While an agent works you see each of its steps as it happens, in the terminal with `--fg` and in `review.log`
+  in the background:
+  ```
+  [prowl 14:02:11] round 1: prowl-reviewer reviewing 661471f one after another
+    prowl-reviewer ✻ Do cancelled orders pass the status filter?
+    prowl-reviewer ⏺ Read(src/orders/order.service.ts)
+    prowl-reviewer ⏺ Grep("cancelled", src)
+    prowl-reviewer ⏺ answers
+  [prowl 14:09:40] prowl-reviewer: done in 449s, $0.82
+  ```
+  `✻` is a thought, `⏺` a tool call or a reply, `answers` the verdict. Only a tool's target is shown, never what
+  it writes; lines go through the same redaction as the PR comment.
 - `Ctrl-C` stops the agents and removes the worktree and the lock.
 
 Only one review of a PR runs at a time: starting another while the first runs only says it is already running,
@@ -415,7 +427,7 @@ Security:
 | Tests do not run in the review's working copy | an uncommitted file is missing (`local.properties`, `.env`) → add it to `worktreeFiles` |
 | ❌ commit failed: `… command not found` or `Cannot find module` | the commit's git hook lacks dependencies → add `node_modules` (and `<package>/node_modules`) to `worktreeLinks` |
 | An agent "hangs" | it is stopped after `agentTimeoutMin` minutes. Lower that limit or `effort` |
-| I want to see what exactly an agent answered | `.git/prowl/pr-<N>/rN/<agent>.json` |
+| I want to see what exactly an agent answered | `.git/prowl/pr-<N>/rN/<agent>.json`; every step of its session: `rN/<agent>.events.jsonl` |
 
 Subscription limits: each round is 1–2 reviewer sessions plus one fixer session. A large PR on `opus/high` with
 3 rounds takes a noticeable part of the 5-hour limit. To save, give the reviewers `sonnet`, lower `rounds`, or keep
