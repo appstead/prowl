@@ -603,7 +603,8 @@ class Review {
     // Without matching ids, every finding the fixer did not leave: a commit never claims to address a finding it left.
     const fixedOnes = findings.filter((f) => report.fixed.includes(f.id));
     const listed = fixedOnes.length ? fixedOnes : findings.filter((f) => !report.notFixed.some((n) => n.id === f.id));
-    const msg = [`fix: address PR review round ${round}`, ...(listed.length ? [''] : []), ...listed.map((f) => `- [${f.severity}] ${f.file ?? ''}${f.line ? `:${f.line}` : ''} ${oneLine(f.problem).slice(0, 120)}`)].join('\n');
+    // Redacted before it is cut: a secret or path cut in half would no longer match, and half of it would be published.
+    const msg = [`fix: address PR review round ${round}`, ...(listed.length ? [''] : []), ...listed.map((f) => `- [${f.severity}] ${f.file ?? ''}${f.line ? `:${f.line}` : ''} ${this.redact(oneLine(f.problem)).slice(0, 120)}`)].join('\n');
     // In a --trust run your git hooks (a pre-commit build or test) would run code the fixer wrote: skipped there.
     const commit = this.git('commit', '--quiet', ...(this.args.trust ? ['--no-verify'] : []), '-m', this.redact(msg));
     if (commit.code !== 0) {
@@ -837,7 +838,7 @@ class Review {
     // attribution: false, for a repo whose PR texts may not name an AI assistant: no tool or cost in the footer.
     const credit = this.cfg.attribution !== false;
     L.push('', '---', `<sub>${credit ? 'prowl · local Claude Code review' : 'prowl'} · ${new Date().toISOString().slice(0, 16).replace('T', ' ')}${credit && cost ? ` · $${cost.toFixed(2)} API-equivalent` : ''} · re-run: \`/prowl ${this.pr.number}\`</sub>`);
-    return L.join('\n').slice(0, 60000);
+    return L.join('\n');
   }
 
   // Values of secret keys (password, token…) in the repo's secret files: the comment never carries one.
@@ -862,7 +863,8 @@ class Review {
   }
 
   postComment(body) {
-    const full = this.redact(`${MARKER}\n${body}`);
+    // GitHub takes up to 65536 characters; cut after redact(), which a cut-off secret would slip past.
+    const full = this.redact(`${MARKER}\n${body}`).slice(0, 60000);
     const file = path.join(this.stateDir, 'comment.md');
     fs.writeFileSync(file, full);
     const gh = (...a) => run('gh', a, { cwd: this.repoRoot, env: this.env });
