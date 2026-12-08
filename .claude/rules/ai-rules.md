@@ -81,7 +81,7 @@ copied into other repositories.
 ## Language
 
 - Identifiers, comments, logs, error messages, agent prompts, commit and PR text: English.
-- `README.md` is the user guide, in Ukrainian; update it with every user-visible change (`prowl.md`).
+- `README.md` is the user guide, in English; update it with every user-visible change (`prowl.md`).
 - Talk to the user in Ukrainian.
 - Log lines: `[prowl HH:MM:SS]` through `log()`; say what failed and with which PR, agent or command;
   never secrets.

@@ -53,7 +53,7 @@ template/.claude/commands/        the /prowl slash command
 template/shared/setup.sh          a shared install's per-machine setup: user hook, /prowl, gh aliases
 test/                             node:test suites; test/bin/ fakes gh, claude and osascript
 design/                           the logo, its renders and the Blender script
-README.md                         user guide (Ukrainian): install, config, usage, security, troubleshooting
+README.md                         user guide (English): install, config, usage, security, troubleshooting
 ```
 
 **Invariants**
@@ -84,7 +84,7 @@ README.md                         user guide (Ukrainian): install, config, usage
 | Coverage checker | none |
 | Versioning | not versioned |
 | Reports and plans | `docs/audits/` · `docs/plans/` |
-| Human language | English for code, comments, logs, commits, PRs and agent prompts; `README.md` in Ukrainian |
+| Human language | English for code, comments, logs, commits, PRs, agent prompts and `README.md` |
 
 ## Rules
 
