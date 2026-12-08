@@ -367,7 +367,10 @@ libraries:
 ```
 
 Or, in its dashboard (Claudestrator 0.31 and later), **Plugins → Add plugin…** and pick `.claude/prowl.yaml` (in a shared
-install, its folder), then *This project* or *All my projects*.
+install, `library.yaml` in its folder). A repository's `.claude/prowl.yaml` goes in with *This project*: its agents,
+`scenario.md` and scenarios are that repository's, and in another project they would review with them and ignore
+that project's own prowl config. *All my projects* is only for a shared install's `library.yaml`, which is meant for
+many repositories.
 
 Claudestrator asks you once to approve its pushing and posting without asking (a project's config may not loosen
 that by itself). Then, when the `claudestrator` command is on `PATH` and the project's Claudestrator has prowl's
