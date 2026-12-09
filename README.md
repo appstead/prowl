@@ -531,3 +531,13 @@ arc, the right one frowning sceptically over the frame, both eyes squinting.
   "$PWD/design/prowl-logo.png" 1024 128 "$PWD/design/prowl-icon.png"   # transparent logo + icon
 sips -Z 256 design/prowl-icon.png --out design/prowl-icon-256.png
 ```
+
+---
+
+## License
+
+Copyright (C) 2026 appstead
+
+[GNU AGPL-3.0-or-later](LICENSE). You may use, study, modify and share this code, but any modified version or
+larger work that includes it, including a service that people use over a network, must be released under the
+same license with its complete source code. Using it in closed-source software is not permitted.
