@@ -847,7 +847,7 @@ describe('in the background, and when stopped', () => {
     p.script({ 'rev-a': [verdict([])] });
     const res = p.run([...FG, '--dry-run']);
     ok(res);
-    assert.match(res.stdout + res.stderr, /could not write .*prowl-o-r-7\.json for Claudestrator's running reviews/);
+    assert.match(res.stdout + res.stderr, /could not write .*prowl-o-r-7-[0-9a-f]{8}\.json for Claudestrator's running reviews/);
     assert.match(res.stdout + res.stderr, /done: passed/);
   });
 
@@ -867,11 +867,13 @@ describe('in the background, and when stopped', () => {
     await until(() => fs.existsSync(started), { what: 'the reviewer to start' });
     const agent = Number(fs.readFileSync(started, 'utf8'));
     // Listed for Claudestrator while it runs: what runs it again, and the process to stop.
-    const listed = path.join(p.home, '.claudestrator', 'runs', 'prowl-o-r-7.json');
+    const [name] = fs.readdirSync(path.join(p.home, '.claudestrator', 'runs'));
+    assert.match(name, /^prowl-o-r-7-[0-9a-f]{8}\.json$/, 'named by the clone, as its lock is');
+    const listed = path.join(p.home, '.claudestrator', 'runs', name);
     const entry = JSON.parse(fs.readFileSync(listed, 'utf8'));
     assert.deepEqual(
       { ...entry, startedAt: typeof entry.startedAt },
-      { plugin: 'prowl', pid: child.pid, node: process.execPath, script: path.join(p.work, '.claude/prowl/prowl.mjs'), argv: ['7', '--scenario', 's', '--trust'], repoRoot: fs.realpathSync(p.work), pr: 7, url: 'https://github.com/o/r/pull/7', title: 'Add two', scenario: 's', log: path.join(fs.realpathSync(p.work), '.git/prowl/pr-7/review.log'), startedAt: 'string', status: 'running' },
+      { plugin: 'prowl', pid: child.pid, node: process.execPath, script: path.join(p.work, '.claude/prowl/prowl.mjs'), argv: ['7', '--scenario', 's', '--force', '--trust'], repoRoot: fs.realpathSync(p.work), pr: 7, url: 'https://github.com/o/r/pull/7', title: 'Add two', scenario: 's', log: null, startedAt: 'string', status: 'running' },
     );
     child.kill('SIGTERM');
     const { code } = await child.exited;

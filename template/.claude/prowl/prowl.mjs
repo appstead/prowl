@@ -17,6 +17,7 @@
 // Env: PROWL=0 disables it; CLAUDE_BIN is the claude binary. With Claudestrator on PATH and prowl's scenario
 //   (prowl-<scenario>) in this project, Claudestrator runs the review instead; PROWL_ENGINE=prowl|claudestrator decides.
 import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -248,9 +249,13 @@ function registerRun({ pr, sc, args, repoRoot, logFile }) {
   const home = path.join(os.homedir(), '.claudestrator');
   if (!fs.existsSync(home)) return null;
   const [, owner, name] = new URL(pr.url).pathname.split('/');
-  const file = path.join(home, 'runs', `prowl-${owner}-${name}-${pr.number}.json`);
-  const argv = [String(pr.number), '--scenario', sc.name, ...(args.trust ? ['--trust'] : []), ...(args.dry ? ['--dry-run'] : [])];
-  const entry = { plugin: 'prowl', pid: process.pid, node: process.execPath, script: SELF, argv, repoRoot, pr: pr.number, url: pr.url, title: pr.title, scenario: sc.name, log: logFile, startedAt: new Date().toISOString(), status: 'running' };
+  // Named as its lock is scoped, by the clone (its state folder): two clones reviewing one PR each keep their own.
+  const clone = createHash('sha1').update(path.dirname(logFile)).digest('hex').slice(0, 8);
+  const file = path.join(home, 'runs', `prowl-${owner}-${name}-${pr.number}-${clone}.json`);
+  // "Run it again" is asked for by the user: forced, as /prowl and `gh prowl` are (a stopped run leaves no done mark).
+  const argv = [String(pr.number), '--scenario', sc.name, '--force', ...(args.trust ? ['--trust'] : []), ...(args.dry ? ['--dry-run'] : [])];
+  // The log is this run's only when its output goes there (the detached child); with --fg by hand it has none.
+  const entry = { plugin: 'prowl', pid: process.pid, node: process.execPath, script: SELF, argv, repoRoot, pr: pr.number, url: pr.url, title: pr.title, scenario: sc.name, log: process.env.PROWL_LOG_OWNER ? logFile : null, startedAt: new Date().toISOString(), status: 'running' };
   // A list that cannot be written is no reason to stop a review, nor to replace its result: it is only said.
   const guard = (what, fn) => {
     try {
@@ -263,8 +268,19 @@ function registerRun({ pr, sc, args, repoRoot, logFile }) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, `${JSON.stringify(e, null, 2)}\n`);
   });
+  // The same PR may be reviewed from another clone, whose entry then replaced this one: that one is left alone.
+  const ours = () => {
+    try {
+      return JSON.parse(fs.readFileSync(file, 'utf8'))?.pid === process.pid;
+    } catch {
+      return false;
+    }
+  };
   write(entry);
-  return { stopped: (sig) => write({ ...entry, status: 'stopped', signal: sig, endedAt: new Date().toISOString() }), ended: () => guard('remove', () => fs.rmSync(file, { force: true })) };
+  return {
+    stopped: (sig) => ours() && write({ ...entry, status: 'stopped', signal: sig, endedAt: new Date().toISOString() }),
+    ended: () => ours() && guard('remove', () => fs.rmSync(file, { force: true })),
+  };
 }
 
 /**
