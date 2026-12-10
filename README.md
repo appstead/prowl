@@ -372,6 +372,15 @@ install, `library.yaml` in its folder). A repository's `.claude/prowl.yaml` goes
 that project's own prowl config. *All my projects* is only for a shared install's `library.yaml`, which is meant for
 many repositories.
 
+In that dashboard, the opened plugin shows how prowl runs as a form: each scenario's rounds, the severities it fixes, the
+findings it allows, its push and its comment, and each agent's model and effort. What you change there is kept in
+Claudestrator's config, over this library, and stays when prowl writes the library again. It counts for the reviews
+Claudestrator runs; one prowl runs by itself goes by `config.json`. *Review pull requests* there starts prowl's review on
+the pull requests whose links you paste.
+
+**Update Claudestrator first:** this library needs version 0.33 or later. An older one takes its settings for an error in
+the config, and starts no task until it is updated or the library is taken out of `libraries:`.
+
 Claudestrator asks you once to approve its pushing and posting without asking (a project's config may not loosen
 that by itself). Then, when the `claudestrator` command is on `PATH` and the project's Claudestrator has prowl's
 scenario, named `prowl-<scenario>` (`prowl-review-fix` for `review-fix`),

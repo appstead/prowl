@@ -273,7 +273,7 @@ function handOff({ cli, scenario, pr, force, repoRoot, env }) {
  */
 const libraryFileOf = (dir) => (fs.existsSync(path.join(dir, 'agents')) ? path.join(dir, 'library.yaml') : path.join(dir, '..', 'prowl.yaml'));
 /** What Claudestrator must be able to do for prowl's scenarios (its plugin capabilities). */
-const REQUIRES = ['subagent-file', 'loop-until', 'pr-fix', 'pr-push', 'pr-summary', 'pr-once', 'plugin'];
+const REQUIRES = ['subagent-file', 'loop-until', 'pr-fix', 'pr-push', 'pr-summary', 'pr-once', 'plugin', 'plugin-settings'];
 
 const plain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const nested = (v) => (plain(v) && Object.keys(v).length > 0) || (Array.isArray(v) && v.some((x) => plain(x) || Array.isArray(x)));
@@ -286,6 +286,37 @@ function toYaml(v, ind = '') {
     .filter(([, x]) => x !== undefined)
     .map(([k, x]) => (nested(x) ? `${ind}${k}:\n${block(x, `${ind}  `)}` : `${ind}${k}: ${JSON.stringify(x)}`))
     .join('\n');
+}
+
+/**
+ * What Claudestrator's Plugins page shows of prowl as a form: how each scenario reviews, pushes and posts, and the model
+ * and effort of each agent. It keeps what is changed there in its own config, so writing this library again loses none.
+ */
+function settingsOf({ scenarios, agents, fixes }) {
+  const ofScenario = (sc) => {
+    const at = `scenarios.prowl-${sc.name}`;
+    const loop = `${at}.agents.0.loop`;
+    const until = (severity) => ({ label: `${sc.name}: ${severity} findings allowed`, path: `${loop}.until.${severity}`, type: 'number', help: `The review passes with at most this many ${severity} findings open` });
+    return [
+      ...(fixes(sc)
+        ? [
+            { label: `${sc.name}: rounds`, path: `${loop}.rounds`, type: 'number', help: 'Reviews at most, with a fix between them' },
+            { label: `${sc.name}: fixes`, path: `${loop}.fix`, type: 'severities' },
+            ...['blocker', 'major', 'minor'].map(until),
+            { label: `${sc.name}: push`, path: `${at}.pr.push`, type: 'choice', options: ['auto', 'confirm', 'local'], help: 'The fixes: pushed without asking, after asking, or kept on this machine' },
+          ]
+        : []),
+      { label: `${sc.name}: comment`, path: `${at}.pr.post`, type: 'choice', options: ['summary', 'inline', 'none'], help: 'One comment, comments on the lines, or nothing posted' },
+      { label: `${sc.name}: post`, path: `${at}.pr.postWhen`, type: 'choice', options: ['auto', 'confirm'], help: 'Without asking, or after asking' },
+    ];
+  };
+  return [
+    ...scenarios.flatMap(ofScenario),
+    ...agents.flatMap((n) => [
+      { label: `${n}: model`, path: `agents.${n}.model`, type: 'model' },
+      { label: `${n}: effort`, path: `agents.${n}.effort`, type: 'effort' },
+    ]),
+  ];
 }
 
 /**
@@ -326,6 +357,7 @@ function libraryOf(cfg, dir = HERE) {
       description: 'Local PR review: reviewers, a fixer that pushes to the PR, one comment',
       requires: REQUIRES,
       ...(cfg.defaultScenario && cfg.scenarios?.[cfg.defaultScenario] && { triggers: [{ on: 'pr-created', scenario: `prowl-${cfg.defaultScenario}`, drafts: Boolean(cfg.reviewDrafts) }] }),
+      settings: settingsOf({ scenarios, agents: names, fixes }),
     },
     agents,
     scenarios: Object.fromEntries(scenarios.map((sc) => [`prowl-${sc.name}`, scenario(sc)])),
