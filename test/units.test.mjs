@@ -249,6 +249,16 @@ describe('prowl as a Claudestrator plugin', () => {
     assert.equal(lib.plugin.triggers, undefined, 'no default scenario: nothing starts it');
   });
 
+  it('takes a reviewer given as an object by its name, and says which options of a scenario Claudestrator does not use', (t) => {
+    const { here } = layout(t, false);
+    const warnings = [];
+    const sc = { instructions: 'none.md', reviewers: [{ agent: 'prowl-reviewer', model: 'haiku' }, { agent: 'prowl-tests-reviewer' }], fixerOptions: { effort: 'low' } };
+    const lib = libraryOf({ agents: { 'prowl-reviewer': { model: 'opus' } }, scenarios: { s: sc } }, here, warnings);
+    assert.deepEqual(lib.scenarios['prowl-s'].agents[0].loop.steps, ['prowl-fixer', { parallel: ['prowl-reviewer', 'prowl-tests-reviewer'] }]);
+    assert.deepEqual(lib.agents['prowl-reviewer'], { file: './agents/prowl-reviewer.md', output: 'verdict', model: 'opus' });
+    assert.deepEqual(warnings, ['scenario s: the options it gives prowl-reviewer, prowl-fixer do not apply under Claudestrator (set them in "agents" of config.json)']);
+  });
+
   it('writes it as YAML only when config.json says something new', (t) => {
     const { root, here } = layout(t, false);
     assert.equal(writeLibrary(cfg(), here), true);

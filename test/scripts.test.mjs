@@ -121,6 +121,14 @@ describe('install.sh', () => {
     assert.equal(prowlHooks(settings()).length, 1);
   });
 
+  it("shows what of your config the Claudestrator library leaves out", (t) => {
+    const { repo, install } = setup(t);
+    write(path.join(repo, '.claude/prowl/config.json'), JSON.stringify({ scenarios: { s: { reviewers: [{ agent: 'prowl-reviewer', model: 'haiku' }] } } }));
+    const r = install(repo, '--no-gh-alias');
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.err, /warning: scenario s: the options it gives prowl-reviewer do not apply under Claudestrator/);
+  });
+
   it('overwrites your config and agents only when forced', (t) => {
     const { repo, install } = setup(t);
     install(repo, '--no-gh-alias');

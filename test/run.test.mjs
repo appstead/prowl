@@ -1189,6 +1189,24 @@ describe('with Claudestrator', () => {
     assert.equal(cs.calls().length, before, 'Claudestrator was not asked');
   });
 
+  it('a library that cannot be written does not stop a review, but keeps it here: Claudestrator would go by the old one', (t) => {
+    const p = project(t);
+    const cs = claudestrator(p);
+    fs.mkdirSync(path.join(p.work, '.claude/prowl.yaml'));
+    p.script({ 'rev-a': [verdict([])] });
+    const res = p.run(FG, cs.env());
+    ok(res);
+    assert.match(res.stderr, /warning: cannot write .*\.claude\/prowl\.yaml: EISDIR/);
+    assert.equal(p.calls('rev-a').length, 1, 'prowl reviewed it');
+    assert.deepEqual(cs.calls(), []);
+    const forced = p.run([...FG, '--force'], cs.env({ PROWL_ENGINE: 'claudestrator' }));
+    assert.notEqual(forced.code, 0);
+    assert.match(forced.stderr, /PROWL_ENGINE=claudestrator, but prowl's library could not be written/);
+    const asked = p.run(['--library']);
+    assert.notEqual(asked.code, 0, 'asked for: an error');
+    assert.match(asked.stderr, /ERROR: cannot write .*\.claude\/prowl\.yaml/);
+  });
+
   it('does not hand over a closed pull request or a draft', (t) => {
     const p = project(t);
     const cs = claudestrator(p);

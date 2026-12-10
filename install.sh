@@ -41,6 +41,7 @@ if [[ $SHARED -eq 1 ]]; then
   for f in "$SRC/agents/"*.md; do copy "$f" "$ROOT/agents/$(basename "$f")" "$FORCE_AGENTS"; done
   if out="$(PROWL=1 node "$ROOT/prowl.mjs" --library 2>&1)"; then
     echo "  wrote  library.yaml (prowl as a Claudestrator plugin, from config.json)"
+    grep -F 'warning:' <<<"$out" >&2 || true
   else
     echo "  prowl cannot run: could not write the Claudestrator library library.yaml: $out" >&2
     echo "  fix $ROOT/config.json, then run: node $ROOT/prowl.mjs --library (until then no review starts)" >&2
@@ -69,6 +70,7 @@ copy "$SRC/commands/prowl.md" "$DEST/commands/prowl.md" 1
 for f in "$SRC/agents/"*.md; do copy "$f" "$DEST/agents/$(basename "$f")" "$FORCE_AGENTS"; done
 if out="$(PROWL=1 node "$DEST/prowl/prowl.mjs" --library 2>&1)"; then
   echo "  wrote  .claude/prowl.yaml (prowl as a Claudestrator plugin, from config.json)"
+  grep -F 'warning:' <<<"$out" >&2 || true
 else
   echo "  prowl cannot run: could not write the Claudestrator library .claude/prowl.yaml: $out" >&2
   echo "  fix .claude/prowl/config.json, then run: node .claude/prowl/prowl.mjs --library (until then no review starts)" >&2

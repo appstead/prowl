@@ -344,7 +344,9 @@ It holds prowl's agents (their `.claude/agents/prowl-*.md` as they are, with the
 each scenario as `prowl-<scenario>` (the fixer and the reviewers in a Loop with the scenario's `rounds`, `until` and
 `fix`; reviewers at once when `parallel`; `scenario.md` as each step's instructions; `push` and `post` as pushing
 and posting without asking), and a plugin manifest: what it needs of Claudestrator, and that a new pull request starts
-`prowl-<defaultScenario>`. `checks` stay prowl's own: in Claudestrator a repo's checks are its `gates`. Nor does
+`prowl-<defaultScenario>`. The options a scenario gives one reviewer (as an object in `reviewers`) or its fixer
+(`fixerOptions`) do not apply there, and prowl warns about them when it writes the library: Claudestrator takes those of
+`agents`. `checks` stay prowl's own: in Claudestrator a repo's checks are its `gates`. Nor does
 the library carry `worktreeFiles`, `worktreeLinks` and `worktreeSetup`: a library holds no repos. Claudestrator's
 `worktree` of the repo in the project's `.claudestrator/config.yaml` does that job: `copy` for `worktreeFiles` (files
 git ignores), and `setup` for `worktreeSetup` and for what prowl links (`npm ci` instead of `node_modules`):
@@ -391,7 +393,8 @@ drafts are skipped as before, and someone else's pull request is refused as befo
 itself is handed over.
 
 A review stays with prowl when it is a `--dry-run` or `--trust` run, and when your checkout's `.claude/agents` has its
-own version of one of the scenario's agents: the library of a shared install does not use it.
+own version of one of the scenario's agents: the library of a shared install does not use it. So does one whose library
+could not be written (the run says why).
 
 Without that scenario prowl reviews by itself, as before. `PROWL_ENGINE=prowl` always reviews here;
 `PROWL_ENGINE=claudestrator` always hands over, and stops with the reason when it cannot.
@@ -490,7 +493,7 @@ Security:
 | Symptom | Cause and fix |
 |---|---|
 | Nothing happened after the PR was created | the PR was created neither through Claude Code nor through `gh prc` → `gh prowl`. Or the PR is a draft → `reviewDrafts: true` or `gh prowl`. Or it is turned off with `PROWL=0`. Or Claudestrator took it: the hook's message names its task |
-| install.sh: `prowl cannot run: could not write the Claudestrator library …` | `prowl.mjs` could not read `config.json` (often one kept as "yours" on update that is now invalid or outdated) or could not write the file. The error after the colon names the problem. Until it is fixed, no review starts, with or without Claudestrator → fix `config.json`, then run install.sh or `node .claude/prowl/prowl.mjs --library` again |
+| install.sh: `prowl cannot run: could not write the Claudestrator library …` | `prowl.mjs` could not read `config.json` (often one kept as "yours" on update that is now invalid or outdated) or could not write the file. The error after the colon names the problem. With a `config.json` it cannot read, no review starts, with or without Claudestrator; with a file it cannot write (`cannot write …`), prowl reviews by itself → fix `config.json` or the file's permissions, then run install.sh or `node .claude/prowl/prowl.mjs --library` again |
 | `no pull request found` | the branch has no PR, or the active `gh` account cannot see the repository → set `github.account` (3.1) |
 | `posting the comment failed: could not read …` | the review ran, but the `gh` account prowl uses could not read the PR's comments (it cannot see the repository) or your gh login (not logged in, or its token expired) → set `github.account` (3.1) or `gh auth login`. The full report is in `.git/prowl/pr-<N>/report.md`. To post the saved, already-redacted comment with no new run, as the account prowl uses: `GH_TOKEN=$(gh auth token -u <account>) gh pr comment N --body-file .git/prowl/pr-<N>/comment.md` (it adds a new comment; prowl's earlier one stays); `gh prowl N` instead runs the review again and posts its report |
 | `could not read your gh login …` | before the review: the GitHub API failed for a moment (a 5xx, the network, a rate limit), or gh's token can read the repository but not your user (`/user`), so prowl cannot tell whether the PR is yours. gh's error is in the parentheses → run prowl again, check `gh auth status`, or set `github.account` (3.1) |
