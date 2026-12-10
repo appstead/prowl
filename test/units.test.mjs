@@ -205,7 +205,8 @@ describe('prowl as a Claudestrator plugin', () => {
   it('turns each scenario into one of Claudestrator: its fixer and reviewers in a Loop, its push and post as the PR settings', (t) => {
     const { here } = layout(t, false);
     const lib = libraryOf(cfg(), here);
-    assert.deepEqual(lib.plugin, { name: 'prowl', description: 'Local PR review: reviewers, a fixer that pushes to the PR, one comment', requires: ['subagent-file', 'loop-until', 'pr-fix', 'pr-push', 'pr-summary', 'pr-once', 'plugin'], triggers: [{ on: 'pr-created', scenario: 'prowl-review-fix', drafts: false }] });
+    const { settings: _settings, ...manifest } = lib.plugin;
+    assert.deepEqual(manifest, { name: 'prowl', description: 'Local PR review: reviewers, a fixer that pushes to the PR, one comment', requires: ['subagent-file', 'loop-until', 'pr-fix', 'pr-push', 'pr-summary', 'pr-once', 'plugin', 'plugin-settings'], triggers: [{ on: 'pr-created', scenario: 'prowl-review-fix', drafts: false }] });
     assert.deepEqual(lib.agents, {
       'prowl-fixer': { file: './agents/prowl-fixer.md', output: 'code', model: 'sonnet', effort: 'medium' },
       'prowl-reviewer': { file: './agents/prowl-reviewer.md', output: 'verdict', model: 'opus', effort: 'high' },
@@ -219,6 +220,26 @@ describe('prowl as a Claudestrator plugin', () => {
       agents: [{ loop: { rounds: 3, until: { blocker: 0, major: 0 }, fix: ['blocker', 'major'], steps: [step('prowl-fixer'), { parallel: [step('prowl-reviewer'), step('prowl-security-reviewer')] }] } }],
     });
     assert.deepEqual(lib.scenarios['prowl-review-only'], { label: 'prowl: review-only', description: 'One reviewer, one round, a comment; nothing is changed', pr: { post: 'summary', postWhen: 'auto' }, agents: [step('prowl-reviewer')] });
+  });
+
+  it("offers its scenarios' rounds, limits, push and post and its agents' models as settings, each with its place in the library", (t) => {
+    const { here } = layout(t, false);
+    const lib = libraryOf(cfg(), here);
+    const at = (p) => p.split('.').reduce((v, k) => v?.[k], lib);
+    assert.deepEqual(lib.plugin.settings.filter((s) => s.path.startsWith('scenarios.')).map((s) => [s.label, at(s.path)]), [
+      ['review-fix: rounds', 3],
+      ['review-fix: fixes', ['blocker', 'major']],
+      ['review-fix: blocker findings allowed', 0],
+      ['review-fix: major findings allowed', 0],
+      ['review-fix: minor findings allowed', undefined],
+      ['review-fix: push', 'auto'],
+      ['review-fix: comment', 'summary'],
+      ['review-fix: post', 'auto'],
+      ['review-only: comment', 'summary'],
+      ['review-only: post', 'auto'],
+    ], 'a scenario that fixes nothing has no rounds, limits or push');
+    assert.deepEqual(lib.plugin.settings.filter((s) => s.path.startsWith('agents.')).map((s) => at(s.path)), ['sonnet', 'medium', 'opus', 'high', 'sonnet', 'medium']);
+    for (const s of lib.plugin.settings.filter((x) => x.type === 'choice')) assert.ok(s.options.includes(at(s.path)), s.path);
   });
 
   it('keeps fixes local without push, posts nothing without post, and leaves out what until does not count', (t) => {
