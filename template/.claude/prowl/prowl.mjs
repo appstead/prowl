@@ -192,7 +192,9 @@ function parseArgs(argv) {
     else if (x === '--scenario') a.scenario = argv[++i] ?? '';
     else if (x.startsWith('--scenario=')) a.scenario = x.slice(11);
     else if (x === '-h' || x === '--help') {
-      process.stdout.write(fs.readFileSync(SELF, 'utf8').split('\n').slice(1, 16).map((l) => l.replace(/^\/\/ ?/, '')).join('\n') + '\n');
+      const lines = fs.readFileSync(SELF, 'utf8').split('\n').slice(1);
+      const usage = lines.slice(0, lines.findIndex((l) => !l.startsWith('//')));
+      process.stdout.write(usage.map((l) => l.replace(/^\/\/ ?/, '')).join('\n') + '\n');
       process.exit(0);
     } else if (x.startsWith('-')) die(`unknown option ${x}`);
     else a.pr = x;

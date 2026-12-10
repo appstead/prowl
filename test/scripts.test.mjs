@@ -205,6 +205,7 @@ describe('install.sh', () => {
     assert.equal(r.status, 0);
     assert.match(r.stdout, /^prowl: local Claude Code PR review/);
     assert.match(r.stdout, /--trust/);
+    assert.match(r.stdout, /PROWL_ENGINE=prowl\|claudestrator decides\.\n$/, 'to the end of the usage, and no code');
     assert.equal(git(repo, 'status', '--porcelain', '--', 'app.txt'), '');
   });
 });
