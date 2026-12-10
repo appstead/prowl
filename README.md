@@ -387,7 +387,11 @@ scenario, named `prowl-<scenario>` (`prowl-review-fix` for `review-fix`),
 every start of prowl (the hook, `gh prc`, `gh prowl`, `/prowl`) hands the review to Claudestrator. You follow it in
 Claudestrator's dashboard, and its engine fixes, pushes and posts the comment. A commit Claudestrator already reviewed,
 or a pull request it still reviews, is not reviewed again, unless you run it with `--force`. Closed pull requests and
-drafts are skipped as before, and `--dry-run` always runs here.
+drafts are skipped as before, and someone else's pull request is refused as before: only one prowl would build and push
+itself is handed over.
+
+A review stays with prowl when it is a `--dry-run` or `--trust` run, and when your checkout's `.claude/agents` has its
+own version of one of the scenario's agents: the library of a shared install does not use it.
 
 Without that scenario prowl reviews by itself, as before. `PROWL_ENGINE=prowl` always reviews here;
 `PROWL_ENGINE=claudestrator` always hands over, and stops with the reason when it cannot.

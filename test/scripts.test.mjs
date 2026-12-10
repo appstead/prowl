@@ -82,7 +82,7 @@ describe('install.sh', () => {
     }
     for (const f of ['prowl/prowl.mjs', 'prowl/pr-create-hook.sh']) assert.ok(fs.statSync(path.join(repo, '.claude', f)).mode & 0o100, `${f} is executable`);
     const s = settings();
-    assert.deepEqual(s.hooks.PostToolUse, [{ matcher: 'Bash', hooks: [{ type: 'command', command: HOOK, timeout: 30 }] }]);
+    assert.deepEqual(s.hooks.PostToolUse, [{ matcher: 'Bash', hooks: [{ type: 'command', command: HOOK, timeout: 90 }] }]);
     assert.deepEqual(ghCalls(), [], 'no gh aliases with --no-gh-alias');
     assert.match(fs.readFileSync(path.join(repo, '.claude/prowl.yaml'), 'utf8'), /\n {4}file: "\.\/agents\/prowl-reviewer\.md"\n/, 'prowl as a Claudestrator plugin, beside its agents');
     assert.match(r.out, /add "\.\.\/\.claude\/prowl\.yaml" under "libraries:"/);
@@ -153,10 +153,19 @@ describe('install.sh', () => {
     assert.deepEqual(s.hooks.PreToolUse, [{ matcher: 'Edit', hooks: [{ type: 'command', command: 'lint.sh' }] }]);
     assert.deepEqual(s.hooks.PostToolUse, [
       { matcher: 'Bash', hooks: [{ type: 'command', command: 'audit.sh' }] },
-      { matcher: 'Bash', hooks: [{ type: 'command', command: HOOK, timeout: 30 }] },
+      { matcher: 'Bash', hooks: [{ type: 'command', command: HOOK, timeout: 90 }] },
     ]);
     assert.ok(!fs.existsSync(path.join(repo, '.claude/pr-review')));
     assert.ok(!fs.existsSync(path.join(repo, '.claude/commands/pr-review.md')));
+  });
+
+  it('gives the hook of an earlier install the time a hand-over to Claudestrator takes, and leaves a timeout of yours', (t) => {
+    const { repo, install, settings } = setup(t);
+    for (const [was, now] of [[30, 90], [300, 300]]) {
+      write(path.join(repo, '.claude/settings.json'), JSON.stringify({ hooks: { PostToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: HOOK, timeout: was }, { type: 'command', command: 'audit.sh', timeout: 30 }] }] } }));
+      assert.equal(install(repo, '--no-gh-alias').code, 0);
+      assert.deepEqual(settings().hooks.PostToolUse, [{ matcher: 'Bash', hooks: [{ type: 'command', command: HOOK, timeout: now }, { type: 'command', command: 'audit.sh', timeout: 30 }] }]);
+    }
   });
 
   it('sets the gh aliases, and removes the old prr alias', (t) => {
@@ -267,7 +276,7 @@ describe('install.sh --shared and setup.sh', () => {
     assert.equal(s.model, 'opus');
     assert.deepEqual(s.hooks.PostToolUse, [
       { matcher: 'Bash', hooks: [{ type: 'command', command: 'audit.sh' }] },
-      { matcher: 'Bash', hooks: [{ type: 'command', command: `"${dir}/pr-create-hook.sh"`, timeout: 30 }] },
+      { matcher: 'Bash', hooks: [{ type: 'command', command: `"${dir}/pr-create-hook.sh"`, timeout: 90 }] },
     ]);
   });
 

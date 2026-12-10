@@ -74,7 +74,8 @@ else
   echo "  fix .claude/prowl/config.json, then run: node .claude/prowl/prowl.mjs --library (until then no review starts)" >&2
 fi
 
-# The PostToolUse hook, merged into the shared project settings (once); the hook of the tool's old name goes.
+# The PostToolUse hook, merged into the shared project settings (once); the hook of the tool's old name goes. The 30 s
+# earlier versions gave it are too few to hand a review to Claudestrator.
 SETTINGS="$DEST/settings.json"
 HOOK_CMD='"$CLAUDE_PROJECT_DIR"/.claude/prowl/pr-create-hook.sh'
 [[ -s "$SETTINGS" ]] || echo '{}' >"$SETTINGS"
@@ -83,8 +84,9 @@ jq --arg cmd "$HOOK_CMD" '
   if .hooks.PostToolUse then
     .hooks.PostToolUse |= (map(.hooks |= map(select((.command // "") | contains("/.claude/pr-review/") | not))) | map(select((.hooks | length) > 0)))
   else . end
-  | if ([.hooks.PostToolUse[]?.hooks[]?.command] | index($cmd)) then .
-    else .hooks.PostToolUse += [{matcher: "Bash", hooks: [{type: "command", command: $cmd, timeout: 30}]}]
+  | if ([.hooks.PostToolUse[]?.hooks[]?.command] | index($cmd)) then
+      (.hooks.PostToolUse[].hooks[]? | select(.command == $cmd and .timeout == 30) | .timeout) = 90
+    else .hooks.PostToolUse += [{matcher: "Bash", hooks: [{type: "command", command: $cmd, timeout: 90}]}]
     end' "$SETTINGS" >"$tmp" && mv "$tmp" "$SETTINGS"
 echo "  merged .claude/settings.json (PostToolUse hook on gh pr create)"
 

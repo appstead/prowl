@@ -26,7 +26,7 @@ HOOK_CMD="\"$HERE/pr-create-hook.sh\""
 tmp="$(mktemp)"
 jq --arg cmd "$HOOK_CMD" '
   .hooks.PostToolUse = ([.hooks.PostToolUse[]? | .hooks |= map(select((.command // "") | endswith("/pr-create-hook.sh\"") | not)) | select((.hooks | length) > 0)]
-    + [{matcher: "Bash", hooks: [{type: "command", command: $cmd, timeout: 30}]}])' "$SETTINGS" >"$tmp"
+    + [{matcher: "Bash", hooks: [{type: "command", command: $cmd, timeout: 90}]}])' "$SETTINGS" >"$tmp"
 cat "$tmp" >"$SETTINGS" && rm -f "$tmp"
 echo "  merged ${SETTINGS/#"$HOME"/\~} (PostToolUse hook on gh pr create)"
 

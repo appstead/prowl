@@ -204,15 +204,25 @@ function parseArgs(argv) {
  * Claudestrator, when it is to run the review: on PATH, with prowl's scenario (`prowl-<name>`) among the project's.
  * PROWL_ENGINE=prowl keeps the review here; PROWL_ENGINE=claudestrator stops with why when it cannot.
  */
-function claudestratorFor({ name, repoRoot, env }) {
+function claudestratorFor({ name, agents, repoRoot, env }) {
   const want = process.env.PROWL_ENGINE ?? '';
   if (want === 'prowl') return null;
   if (want && want !== 'claudestrator') die(`PROWL_ENGINE is "${want}": set it to prowl or claudestrator`);
   const id = `prowl-${name}`;
-  const cli = which('claudestrator');
-  let why = 'claudestrator is not on PATH';
+  // prowl takes an agent of the checkout's .claude/agents first, the library only those beside it: where they differ,
+  // the review stays here.
+  const textOf = (dir, n) => {
+    const file = path.join(dir, 'agents', `${n}.md`);
+    return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+  };
+  const own = agents.filter((n) => {
+    const text = textOf(path.join(repoRoot, '.claude'), n);
+    return text !== null && text !== textOf(path.dirname(libraryFileOf(HERE)), n);
+  });
+  const cli = own.length ? null : which('claudestrator');
+  let why = own.length ? `this checkout's .claude/agents has its own ${own.join(', ')}, which prowl's library does not use` : 'claudestrator is not on PATH';
   if (cli) {
-    const r = run(cli, ['scenarios', '--json'], { cwd: repoRoot, env, timeoutMs: 60000 });
+    const r = run(cli, ['scenarios', '--json'], { cwd: repoRoot, env, timeoutMs: 15000 });
     let list = null;
     try {
       list = r.code === 0 ? JSON.parse(r.stdout) : null;
@@ -252,9 +262,12 @@ function registerRun({ pr, sc, args, repoRoot, logFile }) {
   return { stopped: (sig) => write({ ...entry, status: 'stopped', signal: sig, endedAt: new Date().toISOString() }), ended: () => guard('remove', () => fs.rmSync(file, { force: true })) };
 }
 
-/** Hands the review to Claudestrator: once per commit unless forced, as prowl's own runs. */
+/**
+ * Hands the review to Claudestrator: once per commit unless forced, as prowl's own runs. With `claudestratorFor` it must
+ * end within the hook's timeout (install.sh, setup.sh), or the session is never told what became of the review.
+ */
 function handOff({ cli, scenario, pr, force, repoRoot, env }) {
-  const r = run(cli, ['start', pr.url, '--scenario', scenario, ...(force ? [] : ['--once']), '--json'], { cwd: repoRoot, env, timeoutMs: 120000 });
+  const r = run(cli, ['start', pr.url, '--scenario', scenario, ...(force ? [] : ['--once']), '--json'], { cwd: repoRoot, env, timeoutMs: 45000 });
   let started = null;
   try {
     started = JSON.parse(r.stdout);
@@ -465,10 +478,6 @@ async function main() {
   if (!args.dry && pr.state !== 'OPEN') return log(`PR #${pr.number} is ${pr.state.toLowerCase()}, skipping`);
   if (!args.dry && pr.isDraft && !cfg.reviewDrafts) return log(`PR #${pr.number} is a draft, skipping (reviewDrafts: true in config.json)`);
 
-  // Claudestrator checks whose pull request it is itself: what it does not trust, it asks about.
-  const cs = !args.dry && claudestratorFor({ name: sc.name, repoRoot, env });
-  if (cs) return handOff({ ...cs, pr, force: args.force, repoRoot, env });
-
   // gh prints an API error's JSON on stdout: without a check, it would be taken for your login.
   const whoami = () => {
     const r = gh('api', 'user', '--jq', '.login');
@@ -493,6 +502,11 @@ async function main() {
     const editors = [...new Set(ed.stdout.split('\n').filter((l) => l && l !== 'null' && l !== me))];
     if (editors.length) die(`${editors.join(', ')} edited the title or description of PR #${pr.number}: that text steers the agents. Add --trust to review it anyway: nothing is then built or pushed, fixes stay on a local branch.`);
   }
+
+  // Only a PR that passed the checks above: Claudestrator builds and pushes. A --trust run, which does neither, stays here.
+  const agents = [...sc.reviewers.map(agentName), ...(sc.fix.length ? [sc.fixer] : [])];
+  const cs = !args.dry && !args.trust && claudestratorFor({ name: sc.name, agents, repoRoot, env });
+  if (cs) return handOff({ ...cs, pr, force: args.force, repoRoot, env });
 
   const stateDir = path.join(run('git', ['rev-parse', '--path-format=absolute', '--git-common-dir']).stdout.trim(), 'prowl', `pr-${pr.number}`);
   fs.mkdirSync(stateDir, { recursive: true });
