@@ -192,7 +192,9 @@ function parseArgs(argv) {
     else if (x === '--scenario') a.scenario = argv[++i] ?? '';
     else if (x.startsWith('--scenario=')) a.scenario = x.slice(11);
     else if (x === '-h' || x === '--help') {
-      process.stdout.write(fs.readFileSync(SELF, 'utf8').split('\n').slice(1, 16).map((l) => l.replace(/^\/\/ ?/, '')).join('\n') + '\n');
+      const lines = fs.readFileSync(SELF, 'utf8').split('\n').slice(1);
+      const usage = lines.slice(0, lines.findIndex((l) => !l.startsWith('//')));
+      process.stdout.write(usage.map((l) => l.replace(/^\/\/ ?/, '')).join('\n') + '\n');
       process.exit(0);
     } else if (x.startsWith('-')) die(`unknown option ${x}`);
     else a.pr = x;
@@ -204,15 +206,28 @@ function parseArgs(argv) {
  * Claudestrator, when it is to run the review: on PATH, with prowl's scenario (`prowl-<name>`) among the project's.
  * PROWL_ENGINE=prowl keeps the review here; PROWL_ENGINE=claudestrator stops with why when it cannot.
  */
-function claudestratorFor({ name, repoRoot, env }) {
+function claudestratorFor({ name, agents, libraryError, repoRoot, env }) {
   const want = process.env.PROWL_ENGINE ?? '';
   if (want === 'prowl') return null;
   if (want && want !== 'claudestrator') die(`PROWL_ENGINE is "${want}": set it to prowl or claudestrator`);
   const id = `prowl-${name}`;
-  const cli = which('claudestrator');
-  let why = 'claudestrator is not on PATH';
+  // prowl takes an agent of the checkout's .claude/agents first, the library only those beside it: where they differ,
+  // the review stays here.
+  const textOf = (dir, n) => {
+    const file = path.join(dir, 'agents', `${n}.md`);
+    return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+  };
+  const own = agents.filter((n) => {
+    const text = textOf(path.join(repoRoot, '.claude'), n);
+    return text !== null && text !== textOf(path.dirname(libraryFileOf(HERE)), n);
+  });
+  let why = '';
+  if (libraryError) why = `prowl's library could not be written, and the one there may not be what config.json says: ${libraryError}`;
+  else if (own.length) why = `this checkout's .claude/agents has its own ${own.join(', ')}, which prowl's library does not use`;
+  const cli = why ? null : which('claudestrator');
+  why ||= 'claudestrator is not on PATH';
   if (cli) {
-    const r = run(cli, ['scenarios', '--json'], { cwd: repoRoot, env, timeoutMs: 60000 });
+    const r = run(cli, ['scenarios', '--json'], { cwd: repoRoot, env, timeoutMs: 15000 });
     let list = null;
     try {
       list = r.code === 0 ? JSON.parse(r.stdout) : null;
@@ -252,9 +267,12 @@ function registerRun({ pr, sc, args, repoRoot, logFile }) {
   return { stopped: (sig) => write({ ...entry, status: 'stopped', signal: sig, endedAt: new Date().toISOString() }), ended: () => guard('remove', () => fs.rmSync(file, { force: true })) };
 }
 
-/** Hands the review to Claudestrator: once per commit unless forced, as prowl's own runs. */
+/**
+ * Hands the review to Claudestrator: once per commit unless forced, as prowl's own runs. With `claudestratorFor` it must
+ * end within the hook's timeout (install.sh, setup.sh), or the session is never told what became of the review.
+ */
 function handOff({ cli, scenario, pr, force, repoRoot, env }) {
-  const r = run(cli, ['start', pr.url, '--scenario', scenario, ...(force ? [] : ['--once']), '--json'], { cwd: repoRoot, env, timeoutMs: 120000 });
+  const r = run(cli, ['start', pr.url, '--scenario', scenario, ...(force ? [] : ['--once']), '--json'], { cwd: repoRoot, env, timeoutMs: 45000 });
   let started = null;
   try {
     started = JSON.parse(r.stdout);
@@ -323,15 +341,21 @@ function settingsOf({ scenarios, agents, fixes }) {
  * prowl's agents and scenarios as a Claudestrator library, from config.json: each scenario `prowl-<name>`, its
  * reviewers (at once when `parallel`) and, when it fixes, a Loop of the fixer and them with its rounds, `until` and
  * `fix`; its `push` and `post` as the pull request settings. An agent is its .md file, as Claude Code reads it.
- * `checks` stay prowl's: Claudestrator runs the checks of its own repos config.
+ * `checks` stay prowl's: Claudestrator runs the checks of its own repos config. An agent has one set of options there,
+ * those of config.json's `agents`: what a scenario sets for its reviewers or fixer alone goes to `warnings`.
  */
-function libraryOf(cfg, dir = HERE) {
+function libraryOf(cfg, dir = HERE, warnings = []) {
   const base = path.dirname(libraryFileOf(dir));
   const rel = (file) => `./${path.relative(base, file).split(path.sep).join('/')}`;
   const scenarios = Object.entries(cfg.scenarios ?? {}).map(([name, raw]) => ({ ...SCENARIO_DEFAULTS, ...raw, name }));
   const fixes = (sc) => sc.fix.length > 0 && Boolean(sc.fixer);
   const fixers = new Set(scenarios.filter(fixes).map((sc) => sc.fixer));
-  const names = [...new Set(scenarios.flatMap((sc) => [...(fixes(sc) ? [sc.fixer] : []), ...sc.reviewers]))];
+  const names = [...new Set(scenarios.flatMap((sc) => [...(fixes(sc) ? [sc.fixer] : []), ...sc.reviewers.map(agentName)]))];
+  for (const sc of scenarios) {
+    const own = sc.reviewers.filter((r) => typeof r === 'object' && Object.keys(r).some((k) => k !== 'agent')).map(agentName);
+    if (fixes(sc) && Object.keys(sc.fixerOptions ?? {}).length) own.push(sc.fixer);
+    if (own.length) warnings.push(`scenario ${sc.name}: the options it gives ${own.join(', ')} do not apply under Claudestrator (set them in "agents" of config.json)`);
+  }
   const fileOf = (n) => rel(path.join(base, 'agents', `${n}.md`));
   const agents = Object.fromEntries(
     names.map((n) => {
@@ -341,7 +365,7 @@ function libraryOf(cfg, dir = HERE) {
   );
   const scenario = (sc) => {
     const instructions = sc.instructions && fs.existsSync(path.resolve(dir, sc.instructions)) ? { file: rel(path.resolve(dir, sc.instructions)) } : null;
-    const step = (n) => (instructions ? { agent: n, instructions } : n);
+    const step = (r) => (instructions ? { agent: agentName(r), instructions } : agentName(r));
     const review = sc.parallel && sc.reviewers.length > 1 ? [{ parallel: sc.reviewers.map(step) }] : sc.reviewers.map(step);
     const until = Object.fromEntries(Object.entries(sc.until ?? {}).filter(([, max]) => max !== null));
     return {
@@ -364,14 +388,16 @@ function libraryOf(cfg, dir = HERE) {
   };
 }
 
-/** Writes prowl's library when config.json says something else now; true when it wrote it. */
-function writeLibrary(cfg, dir = HERE) {
+/** Writes prowl's library when config.json says something else now; true when it wrote it. `loud`: warns even if not. */
+function writeLibrary(cfg, dir = HERE, loud = false) {
   const file = libraryFileOf(dir);
-  const text = `# prowl as a Claudestrator plugin, written by prowl.mjs from config.json: change config.json, not this file.\n${toYaml(libraryOf(cfg, dir))}\n`;
+  const warnings = [];
+  const text = `# prowl as a Claudestrator plugin, written by prowl.mjs from config.json: change config.json, not this file.\n${toYaml(libraryOf(cfg, dir, warnings))}\n`;
   const was = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
-  if (was === text) return false;
-  fs.writeFileSync(file, text);
-  return true;
+  const wrote = was !== text;
+  if (wrote) fs.writeFileSync(file, text);
+  if (wrote || loud) for (const w of warnings) log(`warning: ${w}`);
+  return wrote;
 }
 
 function loadConfig(name, dir = HERE) {
@@ -434,7 +460,16 @@ async function main() {
   const args = parseArgs(process.argv.slice(2));
   const { cfg, sc } = loadConfig(args.scenario);
   // Claudestrator reads prowl's scenarios from library.yaml: kept as config.json says, before it is handed a review.
-  const wrote = writeLibrary(cfg);
+  // One that cannot be written does not stop a review: prowl does not need it.
+  let wrote = false;
+  let libraryError = '';
+  try {
+    wrote = writeLibrary(cfg, HERE, args.library);
+  } catch (e) {
+    libraryError = oneLine(e.message);
+    if (args.library) die(`cannot write ${libraryFileOf(HERE)}: ${libraryError}`);
+    log(`warning: cannot write ${libraryFileOf(HERE)}: ${libraryError}`);
+  }
   if (args.library) return log(`${wrote ? 'wrote' : 'unchanged:'} ${libraryFileOf(HERE)}`);
 
   const repoRoot = findCheckout(args.pr);
@@ -465,10 +500,6 @@ async function main() {
   if (!args.dry && pr.state !== 'OPEN') return log(`PR #${pr.number} is ${pr.state.toLowerCase()}, skipping`);
   if (!args.dry && pr.isDraft && !cfg.reviewDrafts) return log(`PR #${pr.number} is a draft, skipping (reviewDrafts: true in config.json)`);
 
-  // Claudestrator checks whose pull request it is itself: what it does not trust, it asks about.
-  const cs = !args.dry && claudestratorFor({ name: sc.name, repoRoot, env });
-  if (cs) return handOff({ ...cs, pr, force: args.force, repoRoot, env });
-
   // gh prints an API error's JSON on stdout: without a check, it would be taken for your login.
   const whoami = () => {
     const r = gh('api', 'user', '--jq', '.login');
@@ -493,6 +524,11 @@ async function main() {
     const editors = [...new Set(ed.stdout.split('\n').filter((l) => l && l !== 'null' && l !== me))];
     if (editors.length) die(`${editors.join(', ')} edited the title or description of PR #${pr.number}: that text steers the agents. Add --trust to review it anyway: nothing is then built or pushed, fixes stay on a local branch.`);
   }
+
+  // Only a PR that passed the checks above: Claudestrator builds and pushes. A --trust run, which does neither, stays here.
+  const agents = [...sc.reviewers.map(agentName), ...(sc.fix.length ? [sc.fixer] : [])];
+  const cs = !args.dry && !args.trust && claudestratorFor({ name: sc.name, agents, libraryError, repoRoot, env });
+  if (cs) return handOff({ ...cs, pr, force: args.force, repoRoot, env });
 
   const stateDir = path.join(run('git', ['rev-parse', '--path-format=absolute', '--git-common-dir']).stdout.trim(), 'prowl', `pr-${pr.number}`);
   fs.mkdirSync(stateDir, { recursive: true });

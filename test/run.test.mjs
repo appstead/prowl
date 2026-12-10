@@ -1149,6 +1149,64 @@ describe('with Claudestrator', () => {
     assert.match(forced.stderr, /PROWL_ENGINE=claudestrator, but this project's Claudestrator has no scenario "prowl-s"/);
   });
 
+  it("refuses someone else's pull request as it does without Claudestrator, and keeps a --trust review here", (t) => {
+    const p = project(t);
+    const cs = claudestrator(p);
+    for (const over of [{ pr: { author: { login: 'stranger' } } }, { pr: { isCrossRepository: true } }, { pushers: ['me', 'bob'] }, { editors: ['eve'] }]) {
+      p.gh(over);
+      const res = p.run(FG, cs.env());
+      assert.notEqual(res.code, 0);
+      assert.match(res.stderr, /Add --trust/);
+    }
+    assert.deepEqual(cs.calls(), [], 'Claudestrator would build and push it');
+
+    p.gh({ pr: { author: { login: 'stranger' } } });
+    p.script({ 'rev-a': [verdict([])] });
+    ok(p.run([...FG, '--trust'], cs.env()));
+    assert.equal(p.calls('rev-a').length, 1, 'prowl reviewed it, where --trust builds and pushes nothing');
+    assert.deepEqual(cs.calls(), []);
+  });
+
+  it("reviews here when the checkout has its own version of an agent, which the library of a shared install does not use", (t) => {
+    const p = project(t);
+    const shared = path.join(p.base, 'shared');
+    fs.cpSync(path.join(p.work, '.claude/prowl'), shared, { recursive: true });
+    fs.cpSync(path.join(p.work, '.claude/agents'), path.join(shared, 'agents'), { recursive: true });
+    const cs = claudestrator(p);
+    const run = (env) => spawnSync(process.execPath, [path.join(shared, 'prowl.mjs'), ...FG], { cwd: p.work, env: p.env(cs.env(env)), encoding: 'utf8', timeout: 60000 });
+    assert.equal(run().status, 0);
+    assert.equal(cs.calls().at(-1)[0], 'start', 'the same agents: handed over');
+
+    write(path.join(p.work, '.claude/agents/rev-a.md'), '---\nname: rev-a\n---\n\nAGENT=rev-a\nMind our own rules.\n');
+    const before = cs.calls().length;
+    const forced = run({ PROWL_ENGINE: 'claudestrator' });
+    assert.notEqual(forced.status, 0);
+    assert.match(forced.stderr, /PROWL_ENGINE=claudestrator, but this checkout's \.claude\/agents has its own rev-a/);
+    p.script({ 'rev-a': [verdict([])] });
+    const res = run();
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(p.calls('rev-a').length, 1);
+    assert.equal(cs.calls().length, before, 'Claudestrator was not asked');
+  });
+
+  it('a library that cannot be written does not stop a review, but keeps it here: Claudestrator would go by the old one', (t) => {
+    const p = project(t);
+    const cs = claudestrator(p);
+    fs.mkdirSync(path.join(p.work, '.claude/prowl.yaml'));
+    p.script({ 'rev-a': [verdict([])] });
+    const res = p.run(FG, cs.env());
+    ok(res);
+    assert.match(res.stderr, /warning: cannot write .*\.claude\/prowl\.yaml: EISDIR/);
+    assert.equal(p.calls('rev-a').length, 1, 'prowl reviewed it');
+    assert.deepEqual(cs.calls(), []);
+    const forced = p.run([...FG, '--force'], cs.env({ PROWL_ENGINE: 'claudestrator' }));
+    assert.notEqual(forced.code, 0);
+    assert.match(forced.stderr, /PROWL_ENGINE=claudestrator, but prowl's library could not be written/);
+    const asked = p.run(['--library']);
+    assert.notEqual(asked.code, 0, 'asked for: an error');
+    assert.match(asked.stderr, /ERROR: cannot write .*\.claude\/prowl\.yaml/);
+  });
+
   it('does not hand over a closed pull request or a draft', (t) => {
     const p = project(t);
     const cs = claudestrator(p);
