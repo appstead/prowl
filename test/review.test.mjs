@@ -286,6 +286,12 @@ describe('prompts', () => {
     assert.doesNotMatch(review(t, scratchRepo(t), { sc, args: { trust: true } }).fixPrompt([finding()]), /shell commands/);
     assert.doesNotMatch(review(t, scratchRepo(t)).fixPrompt([finding()]), /shell commands/);
   });
+
+  it('promises the fixer no checks in a --trust run, where none run', (t) => {
+    const sc = { ...scenario({ checks: ['npm test'] }), name: 's', instructionsText: '' };
+    const fp = review(t, scratchRepo(t), { sc, args: { trust: true } }).fixPrompt([finding()]);
+    assert.doesNotMatch(fp, /runs these checks|npm test/);
+  });
 });
 
 describe('runChecks', () => {
