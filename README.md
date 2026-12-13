@@ -1,8 +1,4 @@
-<p align="center"><img src="design/prowl-icon-256.png" width="160" alt="prowl"></p>
-
-# prowl 🦉
-
-*to prowl*: to move about quietly, to stalk. It is also **PR** + **owl**.
+<p align="center"><img src="design/prowl-social.png" alt="prowl: PR + owl, a local pull request review by Claude Code agents"></p>
 
 A local pull request review by Claude Code agents. It runs on the PR author's laptop and uses their Claude
 subscription, so there is nothing to set up in CI and no token to copy anywhere.
