@@ -548,6 +548,13 @@ arc, the right one frowning sceptically over the frame, both eyes squinting.
 sips -Z 256 design/prowl-icon.png --out design/prowl-icon-256.png
 ```
 
+The repository's social preview (GitHub → Settings → General → Social preview) is `design/social.html` with the
+transparent logo on the icon's navy, rendered to a 1280×640 PNG by headless Chrome:
+
+```bash
+node design/social.mjs   # → design/prowl-social.png
+```
+
 ---
 
 ## License
