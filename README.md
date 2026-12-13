@@ -167,7 +167,7 @@ under its own name in `scenarios`.
 | `rounds` | the maximum **number of review rounds**. A fix happens between rounds, so `3` means at most 3 reviews and 2 fixes. The last step is always a review, so every fix is checked |
 | `until` | **the finding limit the review runs until**: the loop stops as soon as the number of findings of each listed severity is no more than its number. `{ "blocker": 0, "major": 0 }` means "while there is any blocker or major". `{ "blocker": 0, "major": 2 }` allows up to two major. A severity missing from `until` is not counted |
 | `checks` | check commands (tests, lint) that run after each fix in the repository root. If the checks are red, the fixer gets their output and tries again, up to `checkAttempts` attempts in all. If they stay red, **nothing is committed** and the loop stops |
-| `fixerBash` | shell commands the fixer may run (prefixes, e.g. `"npx prettier"`). The fixer does **not** run the `checks` commands itself: prowl runs them and gives it the output |
+| `fixerBash` | shell commands the fixer may run (prefixes, e.g. `"npx prettier"`); prowl lists them in the fixer's prompt, and every other command is denied. None in a `--trust` run. The fixer does **not** run the `checks` commands itself: prowl runs them and gives it the output |
 | `push` | `true`: fixes are pushed to the PR branch. `false`: they stay on the local branch `prowl/pr-<N>` |
 | `post` | `true`: the result is posted as a comment in the PR |
 | `instructions` | the file with run instructions, path relative to `.claude/prowl/` |

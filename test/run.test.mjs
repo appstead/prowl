@@ -631,6 +631,7 @@ describe('--trust: someone else\'s PR is read, not run', () => {
     const [f1] = p.calls('fixer');
     assert.equal(opt(f1.argv, '--tools'), 'Read,Grep,Glob,Edit,Write,MultiEdit,Bash');
     assert.match(opt(f1.argv, '--allowedTools'), /,Bash\(npm test:\*\)$/);
+    assert.match(f1.prompt, /The only shell commands you may run, each with any arguments: npm test\. Any other command is denied\./);
   });
 });
 

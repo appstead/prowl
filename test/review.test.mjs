@@ -278,6 +278,14 @@ describe('prompts', () => {
     assert.match(fp, /- r1\.2 \[major\] \(no file\)/);
     assert.match(fp, /prowl runs these checks .*: npm test\./);
   });
+
+  it('names the fixer the commands fixerBash allows, and none in a --trust run or without fixerBash', (t) => {
+    const sc = { ...scenario({ fixerBash: ['npx prettier', 'npm run lint'] }), name: 's', instructionsText: '' };
+    const allowed = /The only shell commands you may run, each with any arguments: npx prettier; npm run lint\. Any other command is denied\./;
+    assert.match(review(t, scratchRepo(t), { sc }).fixPrompt([finding()]), allowed);
+    assert.doesNotMatch(review(t, scratchRepo(t), { sc, args: { trust: true } }).fixPrompt([finding()]), /shell commands/);
+    assert.doesNotMatch(review(t, scratchRepo(t)).fixPrompt([finding()]), /shell commands/);
+  });
 });
 
 describe('runChecks', () => {
