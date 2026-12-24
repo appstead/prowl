@@ -134,7 +134,7 @@ export function project(t) {
 export async function until(cond, { timeoutMs = 20000, what = 'condition' } = {}) {
   const end = Date.now() + timeoutMs;
   for (;;) {
-    if (cond()) return;
+    if (await cond()) return;
     if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
     await new Promise((r) => setTimeout(r, 50));
   }

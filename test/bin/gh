@@ -26,6 +26,10 @@ if (a0 === 'auth' && a1 === 'token') {
   const user = args[args.indexOf('-u') + 1];
   const t = state.tokens?.[user];
   t ? out(t) : fail(`no oauth token found for ${user}`);
+} else if (a0 === 'auth' && a1 === 'status') {
+  if (state.signedOut) fail('You are not logged into any GitHub hosts.');
+} else if (a0 === 'search' && a1 === 'prs') {
+  state.searchFail ? fail('gh: HTTP 403: rate limit exceeded') : out(JSON.stringify(state.search ?? []));
 } else if (a0 === 'pr' && a1 === 'view') {
   state.pr ? out(JSON.stringify(state.pr)) : fail('no pull requests found');
 } else if (a0 === 'repo' && a1 === 'view') {

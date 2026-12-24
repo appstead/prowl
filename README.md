@@ -49,7 +49,8 @@ The installer creates or updates these files:
 │   ├── config.json               settings and scenarios  ← you edit it
 │   ├── scenario.md               run instructions for this repository  ← you edit it
 │   ├── prowl.mjs                the engine (do not edit, the installer updates it)
-│   └── pr-create-hook.sh         Claude Code hook
+│   ├── pr-create-hook.sh         Claude Code hook
+│   └── app/                      the Reviews page in Claudestrator (6)
 ├── commands/prowl.md         the /prowl slash command
 └── settings.json                 the hook is added here (your own settings in this file are kept)
 ```
@@ -77,6 +78,7 @@ cd /path/to/prowl
 ├── scenario.md             run instructions  ← you edit it
 ├── prowl.mjs                the engine (the installer updates it)
 ├── pr-create-hook.sh       Claude Code hook
+├── app/                    the Reviews page in Claudestrator (6)
 └── setup.sh                wires the directory up on a machine
 ```
 
@@ -120,6 +122,7 @@ Every `gh` call of the review then goes through that account, and the global `gh
 | `language` | `"English"` | language of the findings and the comment |
 | `attribution` | `true` | `false` removes the mention of Claude Code and the cost from the comment (for repositories where PR text may not name an AI assistant) |
 | `defaultScenario` | `"review-fix"` | the scenario that runs automatically |
+| `autoStart` | `true` | `false`: opening a pull request starts no review. `gh prowl`, `gh prc` and `/prowl` still do |
 | `reviewDrafts` | `false` | whether draft PRs are reviewed automatically |
 | `agentTimeoutMin` | `30` | after how many minutes an agent is stopped |
 | `github.account` | `""` | the `gh` account for this repository (see 3.1) |
@@ -376,8 +379,24 @@ Claudestrator's config, over this library, and stays when prowl writes the libra
 Claudestrator runs; one prowl runs by itself goes by `config.json`. *Review pull requests* there starts prowl's review on
 the pull requests whose links you paste.
 
-**Update Claudestrator first:** this library needs version 0.33 or later. An older one takes its settings for an error in
-the config, and starts no task until it is updated or the library is taken out of `libraries:`.
+**Update Claudestrator first:** this library needs version 0.35 or later. An older one takes its settings for an error in
+the config, or does not load it, until it is updated or the library is taken out of `libraries:`.
+
+**Reviews**, a page of its own in Claudestrator's side rail, opens once you allow its program (`app/server.mjs`):
+
+- **Runs**: the review under way as its rounds, what each reviewer found, what was fixed and pushed, and what may still
+  come, with the end of its log and *Stop*. Under it every earlier review of this computer, from any repository; opened,
+  one shows its open findings, why the fixer left one, what it fixed, and *Review again*. The reviews Claudestrator runs
+  with prowl's scenarios are there too, each a click from its task. *Review a pull request* lists your open pull
+  requests in the repositories of the workspace, or takes a link; someone else's is offered as a `--trust` run.
+- Beside the runs, what is changed most often: whether a review starts by itself, the reviewers, the rounds, what may
+  stay open, the comment. In a shared install that nobody ran `setup.sh` for, turning *When a pull request is opened* on
+  adds the hook for you, to the `settings.json` of each Claude Code profile it names first.
+- **Settings**: the rest of `config.json`, the run instructions and each agent's model. The page writes these files
+  themselves, so a shared install in a team's repository, or `.claude/`, has a change to commit.
+
+A review that runs or needs you shows on Claudestrator's Home. The page draws the runs from `~/.prowl/runs`, a file for
+each of the last 200, which only you can read: they hold the findings, and nothing sends them anywhere.
 
 Claudestrator asks you once to approve its pushing and posting without asking (a project's config may not loosen
 that by itself). Then, when the `claudestrator` command is on `PATH` and the project's Claudestrator has prowl's
@@ -488,7 +507,7 @@ Security:
 
 | Symptom | Cause and fix |
 |---|---|
-| Nothing happened after the PR was created | the PR was created neither through Claude Code nor through `gh prc` → `gh prowl`. Or the PR is a draft → `reviewDrafts: true` or `gh prowl`. Or it is turned off with `PROWL=0`. Or Claudestrator took it: the hook's message names its task |
+| Nothing happened after the PR was created | the PR was created neither through Claude Code nor through `gh prc` → `gh prowl`. Or `autoStart` is `false`. Or the PR is a draft → `reviewDrafts: true` or `gh prowl`. Or it is turned off with `PROWL=0`. Or Claudestrator took it: the hook's message names its task |
 | install.sh: `prowl cannot run: could not write the Claudestrator library …` | `prowl.mjs` could not read `config.json` (often one kept as "yours" on update that is now invalid or outdated) or could not write the file. The error after the colon names the problem. With a `config.json` it cannot read, no review starts, with or without Claudestrator; with a file it cannot write (`cannot write …`), prowl reviews by itself → fix `config.json` or the file's permissions, then run install.sh or `node .claude/prowl/prowl.mjs --library` again |
 | `no pull request found` | the branch has no PR, or the active `gh` account cannot see the repository → set `github.account` (3.1) |
 | `posting the comment failed: could not read …` | the review ran, but the `gh` account prowl uses could not read the PR's comments (it cannot see the repository) or your gh login (not logged in, or its token expired) → set `github.account` (3.1) or `gh auth login`. The full report is in `.git/prowl/pr-<N>/report.md`. To post the saved, already-redacted comment with no new run, as the account prowl uses: `GH_TOKEN=$(gh auth token -u <account>) gh pr comment N --body-file .git/prowl/pr-<N>/comment.md` (it adds a new comment; prowl's earlier one stays); `gh prowl N` instead runs the review again and posts its report |
@@ -504,6 +523,7 @@ Security:
 | ❌ review failed | in a later round every reviewer failed (subscription limit?). The report shows the previous round → `gh prowl N` later |
 | `a review of PR #N is already running` | wait for it to finish, or check `.git/prowl/pr-<N>/running.pid` |
 | `could not write/remove … for Claudestrator's running reviews: …` | the review goes on, but Claudestrator's *Running reviews* does not show it (or still shows it). `~/.claudestrator/runs` is not a folder you can write to, or the disk is full → fix that folder's permissions, or remove a file named `runs` |
+| `could not write ….json for prowl's page …` | the review goes on, but the Reviews page does not show it: `~/.prowl/runs` is not a folder you can write to, or the disk is full |
 | ❌ checks red | the tests failed even after the fix. Their output is in the comment's Notes. Nothing was committed |
 | ❌ push failed | you pushed to the branch while the review ran. The fix is on `prowl/pr-<N>` → `git cherry-pick` or `gh prowl` |
 | Tests do not run in the review's working copy | an uncommitted file is missing (`local.properties`, `.env`) → add it to `worktreeFiles` |
@@ -516,7 +536,7 @@ Subscription limits: each round is 1–2 reviewer sessions plus one fixer sessio
 one reviewer.
 
 **Turn off for a while:** `export PROWL=0`. **Remove:** delete `.claude/prowl/`, `.claude/commands/prowl.md`, the
-`prowl-*` agents and the hook entry in `.claude/settings.json`, and remove the aliases with
+`prowl-*` agents, the hook entry in `.claude/settings.json` and `~/.prowl/`, and remove the aliases with
 `gh alias delete prc` and `gh alias delete prowl`.
 
 ---

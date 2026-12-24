@@ -13,7 +13,7 @@ without `--trust`, and nothing is pushed that was not reviewed.**
 
 | | |
 |---|---|
-| Languages | JavaScript (Node 18+, ESM, Node built-ins only) · Bash · Markdown (agent prompts) · Python (Blender 5.2 script) |
+| Languages | JavaScript (Node 18+, ESM, Node built-ins only; the page's scripts in `app/ui/` are plain browser modules) · Bash · Markdown (agent prompts) · Python (Blender 5.2 script) |
 | Runtime tools | `git`, `gh`, `jq`, `node`, the Claude Code CLI (`claude`) |
 | Repository shape | one tool; `template/.claude/` is what gets installed, the rest is how |
 
@@ -32,7 +32,7 @@ Run from the repository root.
 
 | Gate | Command |
 |------|---------|
-| syntax | `node --check template/.claude/prowl/prowl.mjs && bash -n install.sh template/.claude/prowl/pr-create-hook.sh template/shared/setup.sh` |
+| syntax | `for f in template/.claude/prowl/*.mjs template/.claude/prowl/app/*.mjs template/.claude/prowl/app/ui/*.js; do node --check "$f"; done && bash -n install.sh template/.claude/prowl/pr-create-hook.sh template/shared/setup.sh` |
 | test | `node --test test/*.test.mjs` |
 | config | `jq empty template/.claude/prowl/config.json` |
 | install | `./install.sh "$(mktemp -d)"` into a fresh `git init` repository, then the syntax gate on its `.claude/prowl/` |
@@ -47,6 +47,8 @@ GitHub, so ask before running one.
 ```
 install.sh                        copies template/.claude into a repo (or --shared into one directory), merges the hook
 template/.claude/prowl/prowl.mjs  the engine: trust gate, worktree, review and fix rounds, checks, push, comment
+template/.claude/prowl/app/       the Reviews page in Claudestrator: server.mjs (its HTTP side), api.mjs (its calls),
+                                  records.mjs, settings.mjs, machine.mjs, ui/ (flow.js and host.js touch no DOM of their own)
 template/.claude/prowl/           pr-create-hook.sh (PostToolUse hook), config.json (scenarios), scenario.md
 template/.claude/agents/          reviewer, security reviewer, tests reviewer, fixer prompts
 template/.claude/commands/        the /prowl slash command
@@ -65,6 +67,9 @@ README.md                         user guide (English): install, config, usage, 
 - **Everything published goes through `redact()`** — the comment and fix commit messages.
 - **A push is never forced and lands only on the reviewed commit; protected paths are never committed.**
   Reference: `fixAttempts()`, `PROTECTED`.
+- **The page runs the engine, it does not review.** `app/` reads the records the engine leaves in `~/.prowl/runs` and starts
+  `prowl.mjs` for the rest; it answers only its token on 127.0.0.1, and writes only `config.json`, the instructions and,
+  when asked, the hook. References: `server.mjs`, `settings.mjs`.
 - **The engine has no dependencies.** It is copied into other repositories: Node built-ins only.
 - **`claude -p --agent` drops structured output**, so an agent's body goes in with `--append-system-prompt`.
 

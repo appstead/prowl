@@ -14,6 +14,7 @@
 //   --force        review again even if this commit was already reviewed with this scenario
 //   --trust        review someone else's PR (its code runs here in the checks): only after reading it
 //   --fg           stay in the foreground (default: detach and return at once)
+//   --auto         the start is the hook's, not yours: with autoStart: false in config.json nothing runs
 // Env: PROWL=0 disables it; CLAUDE_BIN is the claude binary. With Claudestrator on PATH and prowl's scenario
 //   (prowl-<scenario>) in this project, Claudestrator runs the review instead; PROWL_ENGINE=prowl|claudestrator decides.
 import { spawn, spawnSync } from 'node:child_process';
@@ -182,13 +183,14 @@ function notify({ title, subtitle = '', text, url = '' }) {
 
 // ---- arguments, config ------------------------------------------------------------------------------------------
 function parseArgs(argv) {
-  const a = { pr: '', scenario: '', dry: false, force: false, fg: false, trust: false, library: false };
+  const a = { pr: '', scenario: '', dry: false, force: false, fg: false, trust: false, library: false, auto: false };
   for (let i = 0; i < argv.length; i++) {
     const x = argv[i];
     if (x === '--dry-run') a.dry = true;
     else if (x === '--force') a.force = true;
     else if (x === '--trust') a.trust = true;
     else if (x === '--library') a.library = true;
+    else if (x === '--auto') a.auto = true;
     else if (x === '--fg' || x === '--foreground') a.fg = true;
     else if (x === '--scenario') a.scenario = argv[++i] ?? '';
     else if (x.startsWith('--scenario=')) a.scenario = x.slice(11);
@@ -283,6 +285,76 @@ function registerRun({ pr, sc, args, repoRoot, logFile }) {
   };
 }
 
+// ---- the record of a run ----------------------------------------------------------------------------------------
+/** Where every review of this machine leaves its record, for prowl's page: each file is one run. */
+const recordsDir = () => path.join(os.homedir(), '.prowl', 'runs');
+const RECORDS_KEPT = 200;
+const now = () => new Date().toISOString();
+
+/**
+ * A run as prowl's page shows it: its rounds, what each reviewer found, what was fixed and how it ended, written as it
+ * goes. It holds findings about private code: readable by you alone, and never sent anywhere.
+ */
+class RunRecord {
+  constructor({ pr, sc, args, repoRoot, logFile }) {
+    const [, owner, name] = new URL(pr.url).pathname.split('/');
+    this.file = path.join(recordsDir(), `${Date.now().toString(36)}-${owner}-${name}-${pr.number}.json`);
+    this.data = {
+      pid: process.pid, repo: `${owner}/${name}`, repoRoot, pr: pr.number, url: pr.url, title: pr.title, by: args.auto ? 'hook' : 'you', dry: args.dry, trust: args.trust,
+      // The log is this run's only when its output goes there (the detached child); with --fg by hand it has none.
+      log: process.env.PROWL_LOG_OWNER ? logFile : null,
+      scenario: { name: sc.name, reviewers: sc.reviewers.map(agentName), fixer: sc.fix.length ? sc.fixer : null, rounds: sc.rounds, push: sc.push, post: sc.post },
+      state: 'running', startedAt: now(), rounds: [],
+    };
+    this.save();
+    this.prune();
+  }
+
+  // A record that cannot be written is no reason to stop a review: it is said once.
+  save() {
+    if (this.broken) return;
+    const next = `${this.file}.tmp`;
+    try {
+      fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
+      fs.writeFileSync(next, JSON.stringify(this.data), { mode: 0o600 });
+      fs.renameSync(next, this.file);
+    } catch (e) {
+      this.broken = true;
+      log(`could not write ${this.file} for prowl's page: ${e.message}`);
+    }
+  }
+
+  // Names start with the time, so they sort by it.
+  prune() {
+    try {
+      const all = fs.readdirSync(recordsDir()).filter((f) => f.endsWith('.json')).sort();
+      for (const f of all.slice(0, -RECORDS_KEPT)) fs.rmSync(path.join(recordsDir(), f), { force: true });
+    } catch {}
+  }
+
+  round({ round, sha }) {
+    this.data.rounds.push({ round, sha, reviewers: this.data.scenario.reviewers.map((agent) => ({ agent, state: 'waiting' })), findings: [] });
+    this.save();
+  }
+
+  /** What changed of a reviewer of the last round, by its place among them. */
+  reviewer(i, change) {
+    Object.assign(this.data.rounds.at(-1).reviewers[i], change);
+    this.save();
+  }
+
+  /** What changed of the last round: its findings, or its fix. */
+  last(change) {
+    Object.assign(this.data.rounds.at(-1), change);
+    this.save();
+  }
+
+  end(change) {
+    Object.assign(this.data, { endedAt: now(), ...change });
+    this.save();
+  }
+}
+
 /**
  * Hands the review to Claudestrator: once per commit unless forced, as prowl's own runs. With `claudestratorFor` it must
  * end within the hook's timeout (install.sh, setup.sh), or the session is never told what became of the review.
@@ -308,6 +380,12 @@ function handOff({ cli, scenario, pr, force, repoRoot, env }) {
 const libraryFileOf = (dir) => (fs.existsSync(path.join(dir, 'agents')) ? path.join(dir, 'library.yaml') : path.join(dir, '..', 'prowl.yaml'));
 /** What Claudestrator must be able to do for prowl's scenarios (its plugin capabilities). */
 const REQUIRES = ['subagent-file', 'loop-until', 'pr-fix', 'pr-push', 'pr-summary', 'pr-once', 'plugin', 'plugin-settings'];
+/** prowl's page in its dashboard, served by the program beside the engine. */
+const APP = path.join('app', 'server.mjs');
+const PAGES = {
+  menu: { title: 'Reviews', icon: 'review' },
+  pages: [{ id: 'runs', title: 'Runs', icon: 'play' }, { id: 'settings', title: 'Settings', icon: 'sliders' }],
+};
 
 const plain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const nested = (v) => (plain(v) && Object.keys(v).length > 0) || (Array.isArray(v) && v.some((x) => plain(x) || Array.isArray(x)));
@@ -391,12 +469,14 @@ function libraryOf(cfg, dir = HERE, warnings = []) {
       agents: fixes(sc) ? [{ loop: { rounds: sc.rounds, until, fix: sc.fix, steps: [step(sc.fixer), ...review] } }] : review,
     };
   };
+  const app = fs.existsSync(path.join(dir, APP));
   return {
     plugin: {
       name: 'prowl',
       description: 'Local PR review: reviewers, a fixer that pushes to the PR, one comment',
-      requires: REQUIRES,
-      ...(cfg.defaultScenario && cfg.scenarios?.[cfg.defaultScenario] && { triggers: [{ on: 'pr-created', scenario: `prowl-${cfg.defaultScenario}`, drafts: Boolean(cfg.reviewDrafts) }] }),
+      requires: [...REQUIRES, ...(app ? ['plugin-pages'] : [])],
+      ...(app && { backend: { script: rel(path.join(dir, APP)).slice(2) }, ...PAGES }),
+      ...(cfg.autoStart !== false && cfg.defaultScenario && cfg.scenarios?.[cfg.defaultScenario] && { triggers: [{ on: 'pr-created', scenario: `prowl-${cfg.defaultScenario}`, drafts: Boolean(cfg.reviewDrafts) }] }),
       settings: settingsOf({ scenarios, agents: names, fixes }),
     },
     agents,
@@ -424,6 +504,11 @@ function loadConfig(name, dir = HERE) {
   } catch (e) {
     die(`cannot read ${file}: ${e.message}`);
   }
+  return { cfg, sc: scenarioOf(cfg, name, dir) };
+}
+
+/** A scenario of the config with its defaults and instructions; stops with what is wrong with it or the config. */
+function scenarioOf(cfg, name, dir = HERE) {
   const scenarioName = name || cfg.defaultScenario || Object.keys(cfg.scenarios ?? {})[0];
   const raw = cfg.scenarios?.[scenarioName];
   if (!raw) die(`no scenario "${scenarioName}" in config.json (have: ${Object.keys(cfg.scenarios ?? {}).join(', ')})`);
@@ -432,11 +517,12 @@ function loadConfig(name, dir = HERE) {
   if (!Number.isInteger(sc.rounds) || sc.rounds < 1) die(`scenario ${scenarioName}: rounds must be 1 or more`);
   if (typeof sc.parallel !== 'boolean') die(`scenario ${scenarioName}: parallel must be true or false`);
   for (const s of [...sc.fix, ...Object.keys(sc.until ?? {})]) if (!SEVERITIES.includes(s)) die(`scenario ${scenarioName}: unknown severity "${s}"`);
+  if (cfg.autoStart !== undefined && typeof cfg.autoStart !== 'boolean') die('config.json: autoStart must be true or false');
   if (cfg.worktreeSetup !== undefined && !(Array.isArray(cfg.worktreeSetup) && cfg.worktreeSetup.every((c) => typeof c === 'string' && c.trim()))) die('config.json: worktreeSetup must be a list of commands');
   if (cfg.repos !== undefined && !(Array.isArray(cfg.repos) && cfg.repos.every((r) => typeof r === 'string' && /^[^/\s]+\/[^/\s]+$/.test(r)))) die('config.json: repos must be a list of "owner/name"');
   const instr = path.resolve(dir, sc.instructions);
   sc.instructionsText = fs.existsSync(instr) ? fs.readFileSync(instr, 'utf8').trim() : '';
-  return { cfg, sc };
+  return sc;
 }
 
 // ---- checkout -----------------------------------------------------------------------------------------------------
@@ -487,6 +573,8 @@ async function main() {
     log(`warning: cannot write ${libraryFileOf(HERE)}: ${libraryError}`);
   }
   if (args.library) return log(`${wrote ? 'wrote' : 'unchanged:'} ${libraryFileOf(HERE)}`);
+
+  if (args.auto && cfg.autoStart === false) return log('reviews do not start by themselves here (autoStart: false in config.json): /prowl or gh prowl starts one');
 
   const repoRoot = findCheckout(args.pr);
   process.chdir(repoRoot);
@@ -614,6 +702,8 @@ async function main() {
     } catch {}
   }
   const listed = registerRun({ pr, sc, args, repoRoot, logFile });
+  const record = new RunRecord({ pr, sc, args, repoRoot, logFile });
+  review.record = record;
   // Ctrl-C or kill: the agents stop, and the worktree (with its copy of local.properties) and the lock go.
   for (const sig of ['SIGINT', 'SIGTERM']) {
     process.once(sig, () => {
@@ -621,13 +711,18 @@ async function main() {
       review.cleanup();
       fs.rmSync(lock, { force: true });
       listed?.stopped(sig);
+      record.end({ state: 'stopped' });
       process.exit(sig === 'SIGINT' ? 130 : 143);
     });
   }
   try {
     await review.run();
+    record.end({ state: 'done', outcome: review.outcome, notes: review.notes, posted: review.posted === true });
     // Only a review that ran in full counts as done: an incomplete one runs again next time.
     if (!args.dry && !['incomplete', 'review-failed'].includes(review.outcome)) fs.writeFileSync(doneMark, new Date().toISOString());
+  } catch (e) {
+    record.end({ state: 'failed', error: oneLine(e.message), notes: review.notes });
+    throw e;
   } finally {
     review.cleanup();
     fs.rmSync(lock, { force: true });
@@ -814,14 +909,20 @@ class Review {
     const prev = this.rounds.at(-1);
     const prompt = this.reviewPrompt({ round, sha, from, diffFile, prev });
 
-    log(`round ${round}: ${this.sc.reviewers.map(agentName).join(' + ')} reviewing ${sha.slice(0, 7)} ${this.sc.parallel ? 'in parallel' : 'one after another'}`);
-    const review = (rv) => this.claude({
-      agent: agentName(rv), opts: rv, prompt, schema: VERDICT_SCHEMA, tools: [...REVIEWER_TOOLS, `Read(/${reviewDir}/**)`], out: path.join(dir, `${agentName(rv)}.json`),
-    });
+    log(`round ${round}: ${this.sc.reviewers.map(agentName).join(' + ')} reviewing ${sha.slice(0, 7)} ${this.sc.parallel ? 'in parallel' : 'one after another'}${prev ? `, first that the ${prev.findings.length} finding(s) of round ${prev.round} are fixed` : ''}`);
+    this.record?.round({ round, sha });
+    const review = async (rv, i) => {
+      this.record?.reviewer(i, { state: 'reading', startedAt: now() });
+      const res = await this.claude({
+        agent: agentName(rv), opts: rv, prompt, schema: VERDICT_SCHEMA, tools: [...REVIEWER_TOOLS, `Read(/${reviewDir}/**)`], out: path.join(dir, `${agentName(rv)}.json`),
+      });
+      this.record?.reviewer(i, { endedAt: now(), ...(res.ok ? { state: 'done', found: (res.value.findings ?? []).length } : { state: 'failed', error: res.error }) });
+      return res;
+    };
     // One after another: half the load on the subscription at a time, twice the wall time.
     const results = [];
     if (this.sc.parallel) results.push(...(await Promise.all(this.sc.reviewers.map(review))));
-    else for (const rv of this.sc.reviewers) results.push(await review(rv));
+    else for (const [i, rv] of this.sc.reviewers.entries()) results.push(await review(rv, i));
     const failed = results.filter((x) => !x.ok);
     if (failed.length === results.length) {
       const why = `every reviewer failed: ${failed.map((x) => `${x.agent}: ${x.error}`).join('; ')}`;
@@ -839,6 +940,7 @@ class Review {
     const failedAgents = failed.map((x) => x.agent);
     const carried = (this.rounds.at(-1)?.findings ?? []).filter((f) => ['blocker', 'major'].includes(f.severity) && f.agents.some((a) => failedAgents.includes(a)));
     findings.push(...carried.map((f) => ({ ...f, carried: true })));
+    this.record?.last({ findings });
     const summaries = results.filter((x) => x.ok).map((x) => ({ agent: x.agent, summary: x.value.summary }));
     const cost = results.reduce((s, x) => s + (x.cost ?? 0), 0);
     return { findings, summaries, cost, failedAgents };
@@ -884,6 +986,14 @@ class Review {
 
   // ---- fix ----------------------------------------------------------------------------------------------------
   async fixRound(round, findings) {
+    this.record?.last({ fix: { state: 'fixing', agent: this.sc.fixer, wanted: findings.length, startedAt: now() } });
+    const fix = await this.runFix(round, findings);
+    const { stop = null, commit = null, pushed = false, fixed = [], notFixed = [] } = fix;
+    this.record?.last({ fix: { state: commit ? 'done' : 'failed', agent: this.sc.fixer, wanted: findings.length, fixed, notFixed, commit, pushed, stop, endedAt: now() } });
+    return fix;
+  }
+
+  async runFix(round, findings) {
     // A --trust run builds nothing, so it needs none of them.
     const needed = !this.args.trust && this.sc.checks.length + this.sc.fixerBash.length > 0;
     if (needed) this.copyExtraFiles();
@@ -1351,6 +1461,7 @@ class Review {
       ? gh('api', '-X', 'PATCH', `repos/{owner}/{repo}/issues/comments/${ids.at(-1)}`, '-F', `body=@${file}`)
       : gh('pr', 'comment', String(this.pr.number), '--body-file', file);
     if (r.code !== 0) die(`posting the comment failed: ${oneLine(r.stderr)}`);
+    this.posted = true;
     log(ids.length ? `updated comment ${ids.at(-1)}` : 'posted comment');
   }
 }
@@ -1394,7 +1505,7 @@ function dedupe(findings) {
   return out;
 }
 
-export { Stop, parseArgs, loadConfig, libraryFileOf, libraryOf, toYaml, writeLibrary, Review, isProtected, counts, withinUntil, near, dedupe, OUTCOME, SCENARIO_DEFAULTS, PROTECTED, MARKER };
+export { Stop, parseArgs, loadConfig, scenarioOf, recordsDir, repoOf, which, SEVERITIES, libraryFileOf, libraryOf, toYaml, writeLibrary, Review, isProtected, counts, withinUntil, near, dedupe, OUTCOME, SCENARIO_DEFAULTS, PROTECTED, MARKER };
 
 // Run only as a script: the tests import this file.
 const isMain = (() => {

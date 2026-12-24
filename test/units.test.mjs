@@ -2,12 +2,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { tmpDir, TEMPLATE } from './helpers.mjs';
+import { tmpDir, write, TEMPLATE } from './helpers.mjs';
 import { parseArgs, loadConfig, libraryFileOf, libraryOf, toYaml, writeLibrary, isProtected, counts, withinUntil, near, dedupe, SCENARIO_DEFAULTS, OUTCOME } from '../template/.claude/prowl/prowl.mjs';
 
 describe('parseArgs', () => {
   it('reads the PR, every flag and both --scenario forms', () => {
-    assert.deepEqual(parseArgs(['12', '--dry-run', '--force', '--trust', '--fg', '--scenario', 'quick']), { pr: '12', scenario: 'quick', dry: true, force: true, fg: true, trust: true, library: false });
+    assert.deepEqual(parseArgs(['12', '--dry-run', '--force', '--trust', '--fg', '--auto', '--scenario', 'quick']), { pr: '12', scenario: 'quick', dry: true, force: true, fg: true, trust: true, library: false, auto: true });
     assert.equal(parseArgs(['--scenario=deep']).scenario, 'deep');
     assert.equal(parseArgs(['--foreground']).fg, true);
   });
@@ -17,7 +17,7 @@ describe('parseArgs', () => {
   });
 
   it('defaults to nothing set: the PR of the current branch, a detached, normal run', () => {
-    assert.deepEqual(parseArgs([]), { pr: '', scenario: '', dry: false, force: false, fg: false, trust: false, library: false });
+    assert.deepEqual(parseArgs([]), { pr: '', scenario: '', dry: false, force: false, fg: false, trust: false, library: false, auto: false });
   });
 
   it('refuses an unknown option rather than ignoring it', () => {
@@ -200,6 +200,15 @@ describe('prowl as a Claudestrator plugin', () => {
     const shared = layout(t, true);
     assert.equal(libraryFileOf(shared.here), path.join(shared.root, 'library.yaml'));
     assert.equal(libraryOf(cfg(), shared.here).agents['prowl-reviewer'].file, './agents/prowl-reviewer.md');
+  });
+
+  it('brings its page only where its program is, and starts nothing by itself once autoStart is off', (t) => {
+    const { root, here } = layout(t, false);
+    write(path.join(here, 'app/server.mjs'), '');
+    const lib = libraryOf({ ...cfg(), autoStart: false }, here).plugin;
+    assert.deepEqual(lib.backend, { script: 'prowl/app/server.mjs' }, `below the library's folder ${root}/.claude`);
+    assert.deepEqual([lib.menu.title, lib.pages.map((p) => p.id), lib.requires.includes('plugin-pages')], ['Reviews', ['runs', 'settings'], true]);
+    assert.equal(lib.triggers, undefined);
   });
 
   it('turns each scenario into one of Claudestrator: its fixer and reviewers in a Loop, its push and post as the PR settings', (t) => {

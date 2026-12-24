@@ -79,6 +79,26 @@ describe('trust gate: a normal run builds only your own code', () => {
 });
 
 describe('when prowl does not run', () => {
+  it('leaves a pull request alone that the hook found while autoStart is off, and reviews one you ask for', (t) => {
+    const p = project(t);
+    p.config({}, { autoStart: false });
+    p.script({ 'rev-a': [verdict([])] });
+
+    const auto = p.run([...FG, '--auto']);
+    assert.equal(auto.code, 0);
+    assert.match(auto.stderr, /reviews do not start by themselves here \(autoStart: false in config\.json\)/);
+    assert.deepEqual([p.calls(), p.ghCalls()], [[], []]);
+
+    ok(p.run(FG));
+    assert.equal(p.calls().length, 1);
+  });
+
+  it('stops at an autoStart that is neither true nor false', (t) => {
+    const p = project(t);
+    p.config({}, { autoStart: 'no' });
+    assert.match(p.run(FG).stderr, /autoStart must be true or false/);
+  });
+
   it('does nothing with PROWL=0, or inside an agent prowl started', (t) => {
     const p = project(t);
     for (const env of [{ PROWL: '0' }, { PROWL_RUNNING: '1' }]) {
@@ -382,6 +402,58 @@ describe('review, fix, push, comment', () => {
     p.script({ 'rev-a': [verdict([])] });
     ok(p.run(FG));
     assert.ok(!fs.existsSync(marker));
+  });
+});
+
+describe("the record prowl's page draws a run from", () => {
+  const records = (p) => {
+    const dir = path.join(p.home, '.prowl', 'runs');
+    return fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith('.json')).sort().map((f) => ({ file: path.join(dir, f), ...JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')) })) : [];
+  };
+
+  it('tells each round, what every reviewer found, the fix and the end; only you can read it', (t) => {
+    const p = project(t);
+    p.config({ reviewers: ['rev-a', 'rev-b'] });
+    p.script({ ...oneFix(), 'rev-b': [verdict([])] });
+
+    ok(p.run([...FG, '--auto']));
+
+    const [r, ...rest] = records(p);
+    assert.equal(rest.length, 0);
+    assert.deepEqual([r.repo, r.pr, r.title, r.by, r.state, r.outcome, r.posted, r.log], ['o/r', 7, 'Add two', 'hook', 'done', 'passed', true, null]);
+    assert.deepEqual(r.scenario, { name: 's', reviewers: ['rev-a', 'rev-b'], fixer: 'fixer', rounds: 3, push: true, post: true });
+    assert.deepEqual(r.rounds.map((x) => x.reviewers.map((v) => [v.agent, v.state, v.found])), [[['rev-a', 'done', 1], ['rev-b', 'done', 0]], [['rev-a', 'done', 0], ['rev-b', 'done', 0]]]);
+    assert.deepEqual([r.rounds[0].findings[0].id, r.rounds[0].findings[0].severity, r.rounds[0].findings[0].file], ['r1.1', 'major', 'app.txt']);
+    assert.deepEqual([r.rounds[0].fix.state, r.rounds[0].fix.fixed, r.rounds[0].fix.pushed, r.rounds[0].fix.commit], ['done', ['r1.1'], true, p.originHead()]);
+    assert.equal(r.rounds[1].fix, undefined);
+    assert.equal(fs.statSync(r.file).mode & 0o077, 0, "findings about private code are nobody else's to read");
+  });
+
+  it('says that a run failed, or was stopped, and what it had done by then', async (t) => {
+    const p = project(t);
+    p.script({ 'rev-a': [{ exit: 1, stderr: 'boom' }, { exit: 1, stderr: 'boom' }, { sleepMs: 60000 }] });
+    assert.equal(p.run(FG).code, 1);
+    const [failed] = records(p);
+    assert.equal(failed.state, 'failed');
+    assert.match(failed.error, /every reviewer failed: rev-a: exit 1: boom/);
+    assert.deepEqual(failed.rounds[0].reviewers.map((v) => v.state), ['failed']);
+
+    const child = p.start(FG);
+    await until(() => records(p)[1]?.rounds[0]?.reviewers[0].state === 'reading', { what: 'a reviewer at work' });
+    assert.equal(records(p)[1].state, 'running');
+    child.kill('SIGTERM');
+    await child.exited;
+    assert.equal(records(p)[1].state, 'stopped');
+  });
+
+  it('is no reason to stop a review when it cannot be written', (t) => {
+    const p = project(t);
+    write(path.join(p.home, '.prowl'), 'a file where the folder goes');
+    p.script(oneFix());
+    const res = p.run(FG);
+    ok(res);
+    assert.match(res.stderr, /could not write .*\.prowl\/runs\/.* for prowl's page/);
+    comment(p);
   });
 });
 
