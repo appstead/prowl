@@ -29,13 +29,19 @@ copy() { # copy <src> <dest> <force>
   if [[ -e "$2" && "$3" -eq 0 ]]; then echo "  kept   ${2#$ROOT/} (yours)"; else cp "$1" "$2"; echo "  wrote  ${2#$ROOT/}"; fi
 }
 
+page() { # page <prowl's directory>: its page in Claudestrator, replaced whole so that no file of an older one stays
+  rm -rf "${1:?}/app"
+  cp -R "$SRC/prowl/app" "$1/app"
+}
+
 if [[ $SHARED -eq 1 ]]; then
   mkdir -p "$TARGET/agents"
   ROOT="$(cd "$TARGET" && pwd)"
   echo "Installing shared prowl into $ROOT"
   cp "$SRC/prowl/prowl.mjs" "$SRC/prowl/pr-create-hook.sh" "$TEMPLATE/shared/setup.sh" "$ROOT/"
   chmod +x "$ROOT/prowl.mjs" "$ROOT/pr-create-hook.sh" "$ROOT/setup.sh"
-  echo "  wrote  prowl.mjs, pr-create-hook.sh, setup.sh"
+  page "$ROOT"
+  echo "  wrote  prowl.mjs, pr-create-hook.sh, setup.sh, app/"
   copy "$SRC/prowl/config.json" "$ROOT/config.json" "$FORCE_CONFIG"
   copy "$SRC/prowl/scenario.md" "$ROOT/scenario.md" "$FORCE_CONFIG"
   for f in "$SRC/agents/"*.md; do copy "$f" "$ROOT/agents/$(basename "$f")" "$FORCE_AGENTS"; done
@@ -63,7 +69,8 @@ mkdir -p "$DEST/agents" "$DEST/prowl" "$DEST/commands"
 echo "Installing prowl into $ROOT"
 cp "$SRC/prowl/prowl.mjs" "$SRC/prowl/pr-create-hook.sh" "$DEST/prowl/"
 chmod +x "$DEST/prowl/prowl.mjs" "$DEST/prowl/pr-create-hook.sh"
-echo "  wrote  .claude/prowl/prowl.mjs, pr-create-hook.sh"
+page "$DEST/prowl"
+echo "  wrote  .claude/prowl/prowl.mjs, pr-create-hook.sh, app/"
 copy "$SRC/prowl/config.json" "$DEST/prowl/config.json" "$FORCE_CONFIG"
 copy "$SRC/prowl/scenario.md" "$DEST/prowl/scenario.md" "$FORCE_CONFIG"
 copy "$SRC/commands/prowl.md" "$DEST/commands/prowl.md" 1

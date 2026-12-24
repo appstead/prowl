@@ -35,6 +35,14 @@ never weaken the control to make something work (`ai-rules.md` → Safety).
   is denied them.
 - Agent definitions come from the author's checkout, never from the PR.
 
+## The page (`app/`)
+
+- Its calls need the token printed at the start and a loopback Host; its files are a fixed list. Texts of agents and of
+  pull requests are drawn as text, never as HTML.
+- A setting is written only when `settings.mjs` names it and its value fits; `scenarioOf` checks the whole config first.
+- It signals only a process whose command line runs `prowl.mjs`: a record is a file, and its pid may be another's by now.
+- `~/.prowl/runs` holds findings about private code: 0600, never sent.
+
 ## Commands
 
 - `git`, `gh`, `claude` and `osascript` are called with an argument array through `run()` / `spawn()`,

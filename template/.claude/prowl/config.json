@@ -2,6 +2,7 @@
   "language": "English",
   "attribution": true,
   "defaultScenario": "review-fix",
+  "autoStart": true,
   "reviewDrafts": false,
   "agentTimeoutMin": 30,
   "github": { "account": "" },

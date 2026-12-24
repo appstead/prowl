@@ -8,6 +8,8 @@ import { tmpDir, git, write, scratchRepo, ROOT, TEMPLATE, BIN } from './helpers.
 
 const readJsonl = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
 
+const filesIn = (dir) => fs.readdirSync(dir, { recursive: true }).map(String).sort();
+
 describe('pr-create-hook.sh', () => {
   // The hook next to a stand-in prowl.mjs that says how it was started.
   function setup(t, stubExit = 0) {
@@ -30,14 +32,14 @@ describe('pr-create-hook.sh', () => {
     const { hook, cwd } = setup(t);
     const r = hook(created({ stdout: 'Creating pull request\nhttps://github.com/o/r/pull/12\n' }));
     assert.equal(r.code, 0);
-    assert.equal(r.message, `prowl https://github.com/o/r/pull/12 in ${cwd}`);
+    assert.equal(r.message, `prowl https://github.com/o/r/pull/12 --auto in ${cwd}`, 'as a start nobody asked for: autoStart may be off');
   });
 
   it('reads the URL from any shape of the tool response, and takes the last one', (t) => {
     const { hook } = setup(t);
-    assert.match(hook(created('https://github.com/o/r/pull/3')).message, /pull\/3 in/);
-    assert.match(hook(created({ output: 'see https://github.com/o/r/pull/1 and https://github.com/o/r/pull/4' })).message, /pull\/4 in/);
-    assert.match(hook({ tool_input: { command: 'gh   pr  create' }, tool_response: { stdout: 'https://github.com/o/r/pull/5' } }).message, /pull\/5 in/);
+    assert.match(hook(created('https://github.com/o/r/pull/3')).message, /pull\/3 --auto in/);
+    assert.match(hook(created({ output: 'see https://github.com/o/r/pull/1 and https://github.com/o/r/pull/4' })).message, /pull\/4 --auto in/);
+    assert.match(hook({ tool_input: { command: 'gh   pr  create' }, tool_response: { stdout: 'https://github.com/o/r/pull/5' } }).message, /pull\/5 --auto in/);
   });
 
   it('stays silent for other commands, for a failed create and for input it cannot read', (t) => {
@@ -239,6 +241,8 @@ describe('install.sh --shared and setup.sh', () => {
     }
     for (const f of ['prowl.mjs', 'pr-create-hook.sh', 'setup.sh']) assert.ok(fs.statSync(path.join(dir, f)).mode & 0o100, `${f} is executable`);
     assert.ok(!fs.existsSync(path.join(dir, '.claude')));
+    assert.deepEqual(filesIn(path.join(dir, 'app')), filesIn(path.join(TEMPLATE, 'prowl/app')), 'its page');
+    assert.match(fs.readFileSync(path.join(dir, 'library.yaml'), 'utf8'), /\n {4}script: "app\/server\.mjs"\n/);
     assert.match(fs.readFileSync(path.join(dir, 'library.yaml'), 'utf8'), /\n {4}file: "\.\/agents\/prowl-reviewer\.md"\n/, 'its library beside its agents');
     assert.deepEqual(ghCalls(), [], 'no gh aliases: setup.sh sets them per machine');
   });

@@ -9,7 +9,7 @@ paths:
 When to write tests at all is the project's testing policy (`ai-rules.md` → Testing policy). This file is
 about what a good test is. The suite uses Node's built-in `node:test` (no dependencies): `units` (pure
 functions, config), `review` (one `Review` method on a scratch repository), `run` (`prowl.mjs` end to end),
-`scripts` (the hook and `install.sh`). A new test goes into the file of that level.
+`scripts` (the hook and `install.sh`), `app` (prowl's page: its data, and its program over HTTP). A new test goes into the file of that level.
 
 ## Quality bar
 
